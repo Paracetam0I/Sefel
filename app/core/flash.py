@@ -1,20 +1,3 @@
-"""
-flash.py — Mensajes de aviso ("flash") para el usuario.
-
-EN SIMPLE
-    Son los avisos tipo "Ítem agregado correctamente" o "Contraseña
-    incorrecta". Funcionan como un post-it: se pega un mensaje en la sesión
-    y se despega (y muestra) en la siguiente página que se vea.
-
-TÉCNICO
-    - flash(): agrega [categoría, mensaje] a la lista `_flashes` de la sesión
-      (la sesión vive en una cookie firmada, ver SessionMiddleware en main.py).
-    - getFlashedMessages(): función global de Jinja que lee y VACÍA la lista.
-    - NotificacionesHtmx: para peticiones HTMX (que no recargan la página)
-      envía los mensajes en la cabecera HX-Trigger, y base.html los muestra
-      como "toast".
-    Categorías usadas: "success", "error", "warning", "info".
-"""
 from fastapi import Request
 from jinja2 import pass_context
 
@@ -26,11 +9,7 @@ def flash(request: Request, message: str, category: str = "info") -> None:
 
 @pass_context
 def getFlashedMessages(context, with_categories: bool = False):
-    """Disponible en las plantillas como get_flashed_messages(). Vacía la cola al leerla.
-
-    @pass_context hace que Jinja entregue el contexto de la plantilla, de donde
-    se saca el `request` (y con él, la sesión).
-    """
+    """Disponible en las plantillas como get_flashed_messages(). Vacía la cola al leerla."""
     request = context.get("request")
     mensajes = request.session.pop("_flashes", []) if request is not None else []
     if with_categories:
@@ -54,12 +33,7 @@ EVENTO_NOTIFICAR = "notificar"
 
 
 def agregarEvento(respuesta, evento: str, detalle) -> None:
-    """Suma un evento a HX-Trigger sin pisar los que ya traiga (p. ej. cerrar un modal).
-
-    HX-Trigger es una cabecera que HTMX lee para disparar eventos JavaScript en
-    el navegador. Puede venir como JSON ({"evento": datos}) o como texto simple
-    ("evento1, evento2"); se aceptan ambos y se devuelve siempre JSON.
-    """
+    """Suma un evento a HX-Trigger sin pisar los que ya traiga (p. ej. cerrar un modal)."""
     actual = respuesta.headers.get("HX-Trigger")
     eventos: dict = {}
     if actual:
@@ -75,11 +49,7 @@ def agregarEvento(respuesta, evento: str, detalle) -> None:
 
 class NotificacionesHtmx(BaseHTTPMiddleware):
     """Debe registrarse DENTRO de SessionMiddleware (antes en el código), para que
-    al vaciar la cola la sesión todavía no se haya escrito en la cookie.
-
-    Flujo: deja pasar la petición -> si era HTMX y hay mensajes pendientes,
-    los saca de la sesión y los añade como evento "notificar" a la respuesta.
-    """
+    al vaciar la cola la sesión todavía no se haya escrito en la cookie."""
 
     async def dispatch(self, request, call_next):
         respuesta = await call_next(request)

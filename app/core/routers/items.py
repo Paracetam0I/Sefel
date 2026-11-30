@@ -1,30 +1,15 @@
-"""
-items.py — Agregar y editar ítems (líneas) de un presupuesto.
-
-EN SIMPLE
-    Es la pantalla "Agregar ítem": se busca un APU del catálogo escribiendo
-    en un buscador, al elegirlo se rellenan solos la unidad y los precios, se
-    indica la cantidad y se guarda. Debajo se ve la lista de ítems ya
-    agregados, donde también se puede corregir cantidad y precios.
-    Cada cambio recalcula automáticamente los totales del presupuesto.
-
-TÉCNICO
-    Rutas (todas exigen rol de edición de presupuestos, puesto en el router):
-      GET  /api/apu/buscar?q=...                    -> fragmento HTMX con resultados
-      GET  /api/apu/{id}/autocompletar              -> fragmento HTMX con los campos
-      GET  /presupuestos/{id}/items/nuevo           -> página del formulario
-      POST /presupuestos/{id}/items                 -> crear ítem
-      POST /presupuestos/{id}/items/{item_id}       -> editar ítem
-    Flujo al guardar: validar -> crear DetallePresupuesto (copiando precios)
-    -> calcularSubtotales -> flush -> recalcularPresupuesto -> commit.
-"""
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import RedirectResponse
 from sqlalchemy import func, or_
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, select
 
-from app.core.calculos import calcularSubtotales, recalcularPresupuesto
+from app.core.calculos import (
+    calcularSubtotales,
+    costoVacio,
+    costosDeApus,
+    recalcularPresupuesto,
+)
 from app.core.db import getSession
 from app.core.dependencies import CurrentUser, requireRoles
 from app.core.permisos import ROLES_PRESUPUESTOS_EDICION
@@ -42,7 +27,7 @@ router = APIRouter(
 )
 
 LISTA_URL = "/presupuestos"
-MAX_RESULTADOS = 8  # máximo de APU que muestra el buscador
+MAX_RESULTADOS = 8
 
 
 # Utilidades
@@ -75,6 +60,11 @@ def _itemsDelPresupuesto(session: Session, presupuesto: Presupuesto) -> list:
     ).all()
 
 
+def _costoApu(session: Session, apu: APU) -> dict:
+    """CDU cotizado/real calculado con la receta del APU (y cuántos recursos tiene)."""
+    return costosDeApus(session, [apu.id]).get(apu.id, costoVacio())
+
+
 def _renderFormulario(
     request: Request,
     usuario,
@@ -85,7 +75,6 @@ def _renderFormulario(
     status_code: int = 200,
     session: Session | None = None,
 ):
-    """Dibuja item_nuevo.html. `datos` y `error` sirven para re-mostrar lo escrito tras un error."""
     return templates.TemplateResponse(
         request=request,
         name="item_nuevo.html",
@@ -94,6 +83,7 @@ def _renderFormulario(
             "presupuesto": presupuesto,
             "datos": datos,
             "apu": apu,
+            "costo": _costoApu(session, apu) if (session and apu) else None,
             "error": error,
             "items": _itemsDelPresupuesto(session, presupuesto) if session else [],
         },
@@ -110,14 +100,6 @@ def buscarApus(
     session: Session = Depends(getSession),
     q: str = "",
 ):
-    """Buscador en vivo: APU activos cuyo código o nombre contengan `q`.
-
-    En simple: mientras escribes, HTMX llama a esta ruta y reemplaza la lista
-    de resultados debajo del buscador.
-    Técnico: LIKE '%termino%' sin distinguir mayúsculas; autoescape=True hace
-    que "%" o "_" escritos por el usuario se busquen literalmente y no como
-    comodines de SQL.
-    """
     termino = q.strip().lower()
 
     consulta = select(APU).where(APU.is_active.is_(True))
@@ -134,7 +116,12 @@ def buscarApus(
     return templates.TemplateResponse(
         request=request,
         name="partials/apu/buscar_resultados.html",
-        context={"apus": apus, "q": q.strip()},
+        context={
+            "apus": apus,
+            "q": q.strip(),
+            "costos": costosDeApus(session, [a.id for a in apus]),
+            "costo_vacio": costoVacio(),
+        },
     )
 
 
@@ -144,7 +131,6 @@ def autocompletarApu(
     request: Request,
     session: Session = Depends(getSession),
 ):
-    """Al elegir un APU, devuelve los campos del formulario ya rellenos (unidad, costos)."""
     apu = session.get(APU, apu_id)
 
     if apu is None or not apu.is_active:
@@ -153,7 +139,7 @@ def autocompletarApu(
     return templates.TemplateResponse(
         request=request,
         name="partials/apu/autocompletar_campos.html",
-        context={"apu": apu},
+        context={"apu": apu, "costo": _costoApu(session, apu)},
     )
 
 
@@ -167,7 +153,6 @@ def mostrarFormularioItem(
     usuario: CurrentUser,
     session: Session = Depends(getSession),
 ):
-    """Página "Agregar ítem" de un presupuesto, con sus ítems actuales."""
     presupuesto = _presupuestoDelUsuario(session, presupuesto_id, usuario)
     if presupuesto is None:
         flash(request, "El presupuesto solicitado no existe.", "error")
@@ -183,20 +168,12 @@ def crearItem(
     usuario: CurrentUser,
     id_apu: str = Form(""),
     unit: str = Form(""),
-    estimated_unit_cost: str = Form(""),
-    real_unit_cost: str = Form(""),
     cantidad: str = Form("1"),
     costo_directo: str = Form("0"),
     costo_indirecto: str = Form("0"),
     descripcion: str = Form(""),
     session: Session = Depends(getSession),
 ):
-    """Crea un ítem en el presupuesto y recalcula sus totales.
-
-    Todos los campos se reciben como texto (str) y se convierten a mano con
-    _entero(), para poder mostrar un mensaje claro en vez del error genérico
-    de FastAPI si alguien escribe "abc" en un número.
-    """
     presupuesto = _presupuestoDelUsuario(session, presupuesto_id, usuario)
     if presupuesto is None:
         flash(request, "El presupuesto solicitado no existe.", "error")
@@ -205,8 +182,6 @@ def crearItem(
     # Lo que escribió la persona, para devolverlo si hay un error
     datos = {
         "unit": unit,
-        "estimated_unit_cost": estimated_unit_cost,
-        "real_unit_cost": real_unit_cost,
         "cantidad": cantidad,
         "costo_directo": costo_directo,
         "costo_indirecto": costo_indirecto,
@@ -215,11 +190,6 @@ def crearItem(
 
     # Convertir y buscar (el navegador solo manda texto)
     apu_id = _entero(id_apu, 1)
-    costo_estimado = _entero(estimated_unit_cost)
-    # Vacío = parte igual al costo cotizado
-    costo_real = (
-        _entero(real_unit_cost) if real_unit_cost.strip() else costo_estimado
-    )
     cant = _entero(cantidad, 1)
     directo = _entero(costo_directo)
     indirecto = _entero(costo_indirecto)
@@ -227,17 +197,20 @@ def crearItem(
 
     apu = session.get(APU, apu_id) if apu_id else None
     apu_valido = apu if apu is not None and apu.is_active else None
+    # El precio sale de la receta del APU (no se ingresa a mano)
+    costo = _costoApu(session, apu_valido) if apu_valido else costoVacio()
 
     # Validar, un error a la vez
     error = None
     if apu_valido is None:
         error = "Selecciona un APU activo del catálogo."
+    elif not costo["recursos"]:
+        error = (
+            "El APU no tiene recursos, así que su costo es $ 0. "
+            "Agrégale recursos en su receta antes de usarlo en un presupuesto."
+        )
     elif not unidad or len(unidad) > 30:
         error = "La unidad es obligatoria (máximo 30 caracteres)."
-    elif costo_estimado is None:
-        error = "El costo unitario debe ser un entero mayor o igual a 0."
-    elif costo_real is None:
-        error = "El costo real unitario debe ser un entero mayor o igual a 0."
     elif cant is None:
         error = "La cantidad debe ser un entero mayor o igual a 1."
     elif directo is None or indirecto is None:
@@ -256,8 +229,10 @@ def crearItem(
         id_presupuesto=presupuesto.id_presupuesto,
         id_apu=apu_valido.id,                  # trazabilidad: de qué APU salió
         unit=unidad,                           # copia editable: lo que mandó el formulario
-        estimated_unit_cost=costo_estimado,    # no se vuelve a leer del catálogo
-        real_unit_cost=costo_real,
+        # Copia del CDU calculado del APU: si luego cambia el precio de un
+        # recurso, el presupuesto no se mueve hasta "Actualizar precio"
+        estimated_unit_cost=costo["unit_cost"],
+        real_unit_cost=costo["real_unit_cost"],
         cantidad=cant,
         costo_directo=directo,
         costo_indirecto=indirecto,
@@ -265,8 +240,6 @@ def crearItem(
     )
     calcularSubtotales(item)                   # subtotales los calcula el servidor
     session.add(item)
-    # flush: envía el INSERT a la BD (sin confirmar) para que la consulta de
-    # recalcularPresupuesto ya "vea" el ítem nuevo al sumar.
     session.flush()
     recalcularPresupuesto(session, presupuesto)
 
@@ -288,7 +261,7 @@ def crearItem(
     )
 
 
-# Editar ítem (cantidad, costo cotizado y costo real)
+# Editar ítem (cantidad y costo real; el cotizado sale del APU)
 # ==========================================
 
 @router.post("/presupuestos/{presupuesto_id}/items/{item_id}")
@@ -298,16 +271,9 @@ def actualizarItem(
     request: Request,
     usuario: CurrentUser,
     cantidad: str = Form(...),
-    estimated_unit_cost: str = Form(...),
     real_unit_cost: str = Form(...),
     session: Session = Depends(getSession),
 ):
-    """Edita cantidad y costos de un ítem existente y recalcula el presupuesto.
-
-    Comprueba que el ítem pertenezca a ESE presupuesto (evita editar un ítem
-    ajeno cambiando el número en la URL). Al terminar vuelve a la página con
-    #item-<id> para que el navegador baje hasta la fila editada.
-    """
     presupuesto = _presupuestoDelUsuario(session, presupuesto_id, usuario)
     if presupuesto is None:
         flash(request, "El presupuesto solicitado no existe.", "error")
@@ -320,16 +286,14 @@ def actualizarItem(
         return RedirectResponse(destino, status_code=303)
 
     cant = _entero(cantidad, 1)
-    costo_estimado = _entero(estimated_unit_cost)
     costo_real = _entero(real_unit_cost)
 
     if cant is None:
         flash(request, "La cantidad debe ser un entero mayor o igual a 1.", "error")
-    elif costo_estimado is None or costo_real is None:
-        flash(request, "Los costos deben ser enteros mayores o iguales a 0.", "error")
+    elif costo_real is None:
+        flash(request, "El costo real debe ser un entero mayor o igual a 0.", "error")
     else:
         item.cantidad = cant
-        item.estimated_unit_cost = costo_estimado
         item.real_unit_cost = costo_real
         calcularSubtotales(item)
         session.add(item)
@@ -338,4 +302,49 @@ def actualizarItem(
         session.commit()
         flash(request, "Ítem actualizado correctamente.", "success")
 
+    return RedirectResponse(f"{destino}#item-{item_id}", status_code=303)
+
+
+# Actualizar el precio del ítem con el costo actual del APU
+# ==========================================
+
+@router.post("/presupuestos/{presupuesto_id}/items/{item_id}/actualizar-precio")
+def actualizarPrecioItem(
+    presupuesto_id: int,
+    item_id: int,
+    request: Request,
+    usuario: CurrentUser,
+    session: Session = Depends(getSession),
+):
+    """Vuelve a copiar el CDU (cotizado y real) desde la receta del APU.
+
+    Sirve cuando cambió el precio de algún recurso en la Base de datos y se
+    quiere llevar ese cambio al presupuesto. Reemplaza el costo real editado.
+    """
+    presupuesto = _presupuestoDelUsuario(session, presupuesto_id, usuario)
+    if presupuesto is None:
+        flash(request, "El presupuesto solicitado no existe.", "error")
+        return RedirectResponse(LISTA_URL, status_code=303)
+
+    destino = f"/presupuestos/{presupuesto_id}/items/nuevo"
+    item = session.get(DetallePresupuesto, item_id)
+    if item is None or item.id_presupuesto != presupuesto.id_presupuesto:
+        flash(request, "El ítem solicitado no existe.", "error")
+        return RedirectResponse(destino, status_code=303)
+
+    apu = session.get(APU, item.id_apu)
+    costo = _costoApu(session, apu) if apu is not None else costoVacio()
+    if apu is None or not costo["recursos"]:
+        flash(request, "El APU no tiene recursos: no hay un precio que copiar.", "error")
+        return RedirectResponse(f"{destino}#item-{item_id}", status_code=303)
+
+    item.estimated_unit_cost = costo["unit_cost"]
+    item.real_unit_cost = costo["real_unit_cost"]
+    calcularSubtotales(item)
+    session.add(item)
+    session.flush()
+    recalcularPresupuesto(session, presupuesto)
+    session.commit()
+
+    flash(request, f"Precio actualizado con el costo actual del APU '{apu.code}'.", "success")
     return RedirectResponse(f"{destino}#item-{item_id}", status_code=303)

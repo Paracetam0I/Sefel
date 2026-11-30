@@ -1,16 +1,16 @@
-"""Cálculos de presupuestación: subtotales de ítems, totales y porcentajes.
+"""Cálculos de presupuestación: costo de los APU, subtotales de ítems,
+totales y porcentajes.
 
-EN SIMPLE
-    Es la "calculadora" del presupuesto:
-      1. Cada ítem: cantidad x precio unitario = subtotal.
-      2. El presupuesto suma los subtotales de todos sus ítems.
-      3. Sobre esa suma se agregan gastos generales y utilidad (costo neto).
-      4. Sobre el neto se agrega el IVA -> total final.
-    Ejemplo: base 1.000.000, GG 10 %, utilidad 15 %, IVA 19 %
-      -> neto 1.250.000 -> IVA 237.500 -> total 1.487.500.
+APU (receta de recursos de la base de datos):
+    costo parcial          = cantidad × precio unitario del recurso (al peso)
+    CDU del APU            = suma de los costos parciales (cotizado y real)
+    Los parciales se redondean antes de sumar, para que el desglose cuadre.
 
-TÉCNICO
-Fórmulas (formato de la cotización; montos CLP enteros, redondeados al peso):
+Ítem del presupuesto:
+    precio unitario        = copia del CDU del APU al agregarlo
+    subtotal               = cantidad × precio unitario
+
+Presupuesto (formato de la cotización; montos CLP enteros, redondeados al peso):
     base (costo directo)   = costo_directo fijo (si > 0) o total_real
     monto_gastos_generales = base * pct_gastos_generales / 100
     monto_utilidad         = base * pct_utilidad / 100
@@ -26,25 +26,107 @@ from decimal import ROUND_HALF_UP, Decimal
 from sqlmodel import Session, select
 
 from app.models.apu import APU
+from app.models.detalle_apu import DetalleApu
 from app.models.detalle_presupuesto import DetallePresupuesto
+from app.models.material import CATEGORIAS_RECURSO, Material
 from app.models.presupuesto import Presupuesto
 
 SIN_CATEGORIA = "Sin categoría"
 
 
 def _redondear(valor: Decimal) -> int:
-    """Redondea al peso entero "como en el colegio" (0,5 sube): 2,5 -> 3.
-
-    Se usa ROUND_HALF_UP porque round() de Python redondea al par (2,5 -> 2).
-    """
     return int(valor.quantize(Decimal("1"), rounding=ROUND_HALF_UP))
 
 
 def _porcentaje(monto: int | Decimal, pct: float) -> Decimal:
-    """monto * pct / 100 con Decimal (aritmética exacta, sin errores de float)."""
     # str() evita arrastrar el error binario del float (19.9 -> 19.899999...)
     return Decimal(monto) * Decimal(str(pct)) / Decimal(100)
 
+
+# APU: costo a partir de sus recursos
+# ==========================================
+
+def costoParcial(cantidad: float, precio_unitario: int) -> int:
+    """cantidad × precio, redondeado al peso. str() evita el error del float."""
+    return _redondear(Decimal(str(cantidad)) * Decimal(precio_unitario))
+
+
+def resumirReceta(lineas) -> dict:
+    """Desglose de un APU a partir de sus líneas (detalle, material).
+
+    Devuelve las líneas con su costo parcial, los subtotales por categoría
+    (siempre las cuatro categorías fijas, aunque estén en 0) y el CDU.
+    """
+    recursos = []
+    categorias = {
+        nombre: {"categoria": nombre, "cantidad_recursos": 0, "cotizado": 0, "real": 0}
+        for nombre in CATEGORIAS_RECURSO
+    }
+    for detalle, material in lineas:
+        parcial = costoParcial(detalle.cantidad, material.unit_cost)
+        parcial_real = costoParcial(detalle.cantidad, material.real_unit_cost)
+        recursos.append({
+            "detalle": detalle,
+            "material": material,
+            "parcial": parcial,
+            "parcial_real": parcial_real,
+        })
+        grupo = categorias[_valorCategoria(material.category)]
+        grupo["cantidad_recursos"] += 1
+        grupo["cotizado"] += parcial
+        grupo["real"] += parcial_real
+
+    return {
+        "recursos": recursos,
+        "categorias": list(categorias.values()),
+        "unit_cost": sum(r["parcial"] for r in recursos),
+        "real_unit_cost": sum(r["parcial_real"] for r in recursos),
+    }
+
+
+def _valorCategoria(categoria) -> str:
+    return getattr(categoria, "value", categoria)
+
+
+def _lineasReceta(session: Session, apu_ids: list[int] | None = None) -> list:
+    consulta = (
+        select(DetalleApu, Material)
+        .join(Material, Material.id == DetalleApu.id_material)
+        .order_by(DetalleApu.id)
+    )
+    if apu_ids is not None:
+        consulta = consulta.where(DetalleApu.id_apu.in_(apu_ids))
+    return session.exec(consulta).all()
+
+
+def costosApu(session: Session, apu: APU) -> dict:
+    """Desglose completo de un APU (ver resumirReceta)."""
+    return resumirReceta(_lineasReceta(session, [apu.id]))
+
+
+def costosDeApus(session: Session, apu_ids: list[int] | None = None) -> dict[int, dict]:
+    """CDU cotizado/real y cantidad de recursos de varios APU en una consulta.
+
+    {id_apu: {"unit_cost": int, "real_unit_cost": int, "recursos": int}}
+    Los APU sin recursos no aparecen: usar costoVacio() como valor por defecto.
+    """
+    if apu_ids is not None and not apu_ids:
+        return {}
+    costos: dict[int, dict] = defaultdict(costoVacio)
+    for detalle, material in _lineasReceta(session, apu_ids):
+        costo = costos[detalle.id_apu]
+        costo["unit_cost"] += costoParcial(detalle.cantidad, material.unit_cost)
+        costo["real_unit_cost"] += costoParcial(detalle.cantidad, material.real_unit_cost)
+        costo["recursos"] += 1
+    return dict(costos)
+
+
+def costoVacio() -> dict:
+    return {"unit_cost": 0, "real_unit_cost": 0, "recursos": 0}
+
+
+# Presupuesto
+# ==========================================
 
 def calcularSubtotales(detalle: DetallePresupuesto) -> DetallePresupuesto:
     """Calcula subtotal cotizado y real de una línea del presupuesto."""
@@ -61,13 +143,7 @@ def calcularMontos(
     costo_directo: int | None = None,
     costo_neto: int | None = None,
 ) -> dict:
-    """Aplica los porcentajes sobre la base y devuelve los montos derivados.
-
-    costo_directo y costo_neto son valores "fijados a mano" por el usuario:
-    si vienen (y son > 0) reemplazan al valor calculado. 0 o None = calcular.
-    Devuelve un dict con monto_gastos_generales, monto_utilidad,
-    monto_costo_neto, monto_iva y monto_total.
-    """
+    """Aplica los porcentajes sobre la base y devuelve los montos derivados."""
     base = costo_directo if costo_directo else total_real
 
     monto_gg = _redondear(_porcentaje(base, pct_gastos_generales))
@@ -117,12 +193,7 @@ def recalcularPresupuesto(session: Session, presupuesto: Presupuesto) -> Presupu
 
 
 def totalesPorCategoria(session: Session, presupuesto: Presupuesto) -> list[dict]:
-    """Suma cotizado y real de los ítems agrupados por la categoría del APU.
-
-    Ej.: [{"categoria": "Hormigones", "cantidad_items": 3, "cotizado": ..., "real": ...}, ...]
-    Técnico: JOIN DetallePresupuesto-APU para obtener la categoría; defaultdict
-    crea el grupo en cero la primera vez que aparece una categoría.
-    """
+    """Suma cotizado y real de los ítems agrupados por la categoría del APU."""
     filas = session.exec(
         select(DetallePresupuesto, APU.category)
         .join(APU, APU.id == DetallePresupuesto.id_apu)

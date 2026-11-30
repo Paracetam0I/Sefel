@@ -1,20 +1,4 @@
 # app/models/detalle_presupuesto.py
-"""
-detalle_presupuesto.py — Ítems (líneas) de un presupuesto.
-
-EN SIMPLE
-    Si el presupuesto es una boleta, cada DetallePresupuesto es una línea:
-    "Hormigón H25 — 10 m3 — $95.000 c/u — subtotal $950.000".
-    Une un Presupuesto con un APU del catálogo.
-
-    Importante: al agregar el ítem se COPIAN los precios del APU (snapshot).
-    Si mañana el APU sube de precio, los presupuestos ya armados no cambian.
-
-TÉCNICO
-    Tabla intermedia con datos propios entre presupuesto (N) y apu (N).
-    FK: id_presupuesto -> presupuesto, id_apu -> apu, ambas indexadas.
-    Los subtotales los calcula calcularSubtotales() en app/core/calculos.py.
-"""
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Optional
 
@@ -27,7 +11,6 @@ if TYPE_CHECKING:
 
 
 class DetallePresupuesto(SQLModel, table=True):
-    """Una línea del presupuesto: qué APU, cuántas unidades y a qué precio."""
     __tablename__ = "detalle_presupuesto"
 
     __table_args__ = (
@@ -58,10 +41,13 @@ class DetallePresupuesto(SQLModel, table=True):
     id: int | None = Field(default=None, primary_key=True)
 
     # --- FKs ---
+    # Al borrar el presupuesto se borran sus líneas
     id_presupuesto: int = Field(
         foreign_key="presupuesto.id_presupuesto",
+        ondelete="CASCADE",
         nullable=False,
     )
+    # El APU (receta) del que sale la línea. Un APU no se borra: se desactiva.
     id_apu: int = Field(
         foreign_key="apu.id",
         nullable=False,
@@ -70,12 +56,14 @@ class DetallePresupuesto(SQLModel, table=True):
     unit: str = Field(max_length=30, nullable=False)
     cantidad: int = Field(default=1, nullable=False, ge=1)
 
-    # Valores cotizados (estimados)
-    estimated_unit_cost: int = Field(nullable=False, ge=0)  # snapshot de APU.unit_cost
+    # Valores cotizados (estimados). Los precios unitarios son una COPIA del
+    # costo calculado del APU al agregar la línea (o al "Actualizar precio"):
+    # si después cambia el precio de un recurso, el presupuesto no se mueve.
+    estimated_unit_cost: int = Field(nullable=False, ge=0)  # snapshot del CDU cotizado del APU
     subtotal: int = Field(nullable=False, ge=0)             # cantidad * estimated_unit_cost
 
     # Valores reales (lo que finalmente se paga)
-    real_unit_cost: int = Field(                             # snapshot de APU.real_unit_cost
+    real_unit_cost: int = Field(                             # snapshot del CDU real del APU
         default=0,
         nullable=False,
         ge=0,
