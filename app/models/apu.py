@@ -1,9 +1,9 @@
 """
-apu.py — APU: Análisis de Precio Unitario, ahora como RECETA de recursos.
+apu.py — APU: Análisis de Precio Unitario, ahora como ASIGNACIÓN DE RECURSOS de recursos.
 
 EN SIMPLE
     Un APU es una "partida" reutilizable, por ejemplo "Radier e=10 cm, m2".
-    Ya no tiene un precio escrito a mano: su costo sale de su receta
+    Ya no tiene un precio escrito a mano: su costo sale de su asignación de recursos
     (DetalleAPU), que dice qué recursos de la Base de Datos lleva y cuánto de
     cada uno. Si sube el precio del cemento, sube el costo de todos los APU
     que lo usan.
@@ -147,7 +147,7 @@ class APU(SQLModel, table=True):
 
     updated_at: datetime | None = Field(default=None, nullable=True)
 
-    # Receta: recursos que lleva y su cantidad
+    # Asignación de recursos: recursos que lleva y su cantidad
     detalles: List["DetalleAPU"] = Relationship(
         back_populates="apu",
         sa_relationship_kwargs={

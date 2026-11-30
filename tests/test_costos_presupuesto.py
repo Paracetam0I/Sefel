@@ -26,7 +26,7 @@ def cemento(session):
 
 @pytest.fixture
 def apu(session, cemento):
-    return crearApu(session, receta=[(cemento, 2)])     # $ 2.000
+    return crearApu(session, asignacion=[(cemento, 2)])     # $ 2.000
 
 
 def cambiarEstado(client, presupuesto, estado, **extra):
@@ -77,7 +77,7 @@ def test_costo_directo_es_la_suma_de_los_apu_y_el_indirecto_los_gg(session, pres
 # Congelamiento de precios
 # ==========================================
 
-def test_en_elaboracion_sigue_el_precio_de_la_receta(session, presupuesto, apu, cemento):
+def test_en_elaboracion_sigue_el_precio_de_la_asignacion(session, presupuesto, apu, cemento):
     agregarItem(session, presupuesto, apu, 10)
     cemento.unit_cost = 1500
     session.add(cemento)
@@ -86,7 +86,7 @@ def test_en_elaboracion_sigue_el_precio_de_la_receta(session, presupuesto, apu, 
     assert presupuesto.total_cotizado == 30_000
 
 
-def test_aprobado_conserva_el_precio_aunque_cambie_la_receta(logged_in_client, session, presupuesto, apu, cemento):
+def test_aprobado_conserva_el_precio_aunque_cambie_la_asignacion(logged_in_client, session, presupuesto, apu, cemento):
     agregarItem(session, presupuesto, apu, 10)
     cambiarEstado(logged_in_client, presupuesto, APROBADO)
 

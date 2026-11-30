@@ -102,7 +102,7 @@ def test_editar_apu_valida_la_categoria(logged_in_client, session):
 @pytest.fixture
 def apu(session):
     return crearApu(session, code="APU-0001", name="Acero", unit="kg",
-                    receta=[(crearMaterial(session, "Barra", 2500, unit="kg"), 1.05)])   # $ 2.625
+                    asignacion=[(crearMaterial(session, "Barra", 2500, unit="kg"), 1.05)])   # $ 2.625
 
 
 @pytest.fixture

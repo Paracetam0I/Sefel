@@ -94,7 +94,7 @@ def _resumenApu(session: Session) -> dict:
         "actualizados": _contar(session, APU, APU.updated_at >= desde),
         "recursos": _contar(session, Material, Material.is_active.is_(True)),
         "recientes": recientes,
-        # Costo de la receta de cada APU reciente
+        # Costo de la asignación de recursos de cada APU reciente
         "costos": costosApus(session, [a.id for a in recientes]),
     }
 

@@ -5,12 +5,12 @@
         APU-0002... al guardar y después se muestra bloqueado.
       - La categoría se elige de un desplegable. "Otro…" abre un pop-up para
         escribir una nueva; al guardarla queda en la lista y seleccionada.
-      - El costo NO se escribe: sale de la receta (se edita en /apu/{id}).
+      - El costo NO se escribe: sale de la asignación de recursos (se edita en /apu/{id}).
       - Al editar, el código y el nombre quedan bloqueados.
     TÉCNICO: hx-post a /apu (crear) o /apu/{id} (editar). Si hay error, el servidor
       devuelve este fragmento con `error` y reemplaza al anterior (hx-target
       "closest .formulario-apu"), sirva en el modal del catálogo o en el de la
-      receta; al crear bien responde HX-Redirect a la receta.
+      asignación de recursos; al crear bien responde HX-Redirect a la asignación de recursos.
       `apu` puede ser None, un APU o un dict con lo escrito.
       `categorias` (lista de textos) viene de categoria_apu.listarCategorias().
       Categoría (Alpine): `categoria` es lo elegido; al elegir "otro" se abre el
@@ -183,7 +183,7 @@
 
         {% if not editar %}
         <p class="sm:col-span-2 rounded-lg bg-gray-50 p-3 text-sm text-neutral-600">
-            Al guardar se abre la receta del APU para agregarle los recursos (materiales,
+            Al guardar se abre la asignación de recursos del APU para agregarle los recursos (materiales,
             mano de obra, maquinaria…). Su costo se calcula a partir de ellos.
         </p>
         {% endif %}
@@ -199,7 +199,7 @@
         </button>
 
         <button type="submit" class="btn btn-primary">
-            {{ "Guardar cambios" if editar else "Crear y armar receta" }}
+            {{ "Guardar cambios" if editar else "Crear y asignar recursos" }}
         </button>
     </div>
 </form>

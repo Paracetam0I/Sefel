@@ -1,7 +1,7 @@
 {#
     partials/base_datos/tabla.html — Tarjetas por categoría + tabla de recursos + paginación.
     Se redibuja al filtrar, paginar, crear, editar o activar/desactivar.
-    `usos` = {id_material: número de recetas (APU) que lo usan}.
+    `usos` = {id_material: número de APU que lo usan}.
 -#}
 {% from "partials/ui.html" import icono, paginacion, interruptor, stat_card %}
 
@@ -37,13 +37,13 @@
                 <td class="td text-neutral-700">{{ m.category | categoria_label }}</td>
                 <td class="td text-neutral-500">{{ m.unit }}</td>
                 <td class="td whitespace-nowrap text-right font-bold text-sefel-black">{{ m.unit_cost | clp }}</td>
-                <td class="td text-right text-neutral-500" title="Recetas (APU) que usan este recurso">{{ usos.get(m.id, 0) }}</td>
+                <td class="td text-right text-neutral-500" title="APU que usan este recurso">{{ usos.get(m.id, 0) }}</td>
                 <td class="td text-neutral-500">{{ (m.updated_at or m.created_at) | fecha }}</td>
                 <td class="td">
                     <form method="post" action="/base-datos/{{ m.id }}/estado"
                           hx-post="/base-datos/{{ m.id }}/estado"
                           hx-target="#contenido-base-datos" hx-swap="innerHTML"
-                          {% if m.is_active and usos.get(m.id) %}hx-confirm="Este recurso se usa en {{ usos.get(m.id) }} APU. Al desactivarlo, esas recetas lo conservan, pero no se podrá agregar a recetas nuevas. ¿Continuar?"{% endif %}>
+                          {% if m.is_active and usos.get(m.id) %}hx-confirm="Este recurso se usa en {{ usos.get(m.id) }} APU. Al desactivarlo, esos APU lo conservan, pero no se podrá agregar a asignaciones de recursos nuevas. ¿Continuar?"{% endif %}>
                         <input type="hidden" name="q" value="{{ q }}">
                         <input type="hidden" name="categoria" value="{{ categoria }}">
                         <input type="hidden" name="estado" value="{{ estado }}">

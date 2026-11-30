@@ -20,7 +20,7 @@
 {% set texto_p = REGLAS_HTML.texto_puntuacion %}
 {% set cliente_editable = presupuesto.es_editable %}
 
-<form method="post"
+<form method="post" id="form-presupuesto"
       action="{{ '/presupuestos/' ~ presupuesto.id_presupuesto if editar else '/presupuestos' }}"
       hx-post="{{ '/presupuestos/' ~ presupuesto.id_presupuesto if editar else '/presupuestos' }}"
       hx-target="#modal-presupuesto-body" hx-swap="innerHTML"
@@ -105,10 +105,14 @@
         </label>
         {% endif %}
 
+        {# El ingreso estimado ya no se pide al crear; al editar es opcional (vacío = 0) #}
+        {% if editar %}
         <label class="block">
-            <span class="text-sm font-medium">Ingreso estimado</span>
-            <input type="number" name="estimate_income" value="{{ presupuesto.estimate_income }}" class="field w-full" required min="0">
+            <span class="text-sm font-medium">Ingreso estimado <span class="font-normal text-neutral-500">(opcional)</span></span>
+            <input type="number" name="estimate_income" value="{{ presupuesto.estimate_income or '' }}" class="field w-full" min="0">
+            <span class="mt-1 block text-xs text-neutral-500">El costo estimado se calcula solo con los APU.</span>
         </label>
+        {% endif %}
         {#
             Fechas: solo el año actual o el siguiente (mismo rango que valida el servidor).
             - min/max limitan el calendario y lo que se puede escribir (un año de 5

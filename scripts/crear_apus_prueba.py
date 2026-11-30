@@ -1,7 +1,7 @@
 """
 Crea APU de prueba (APU-TEST-002 ... APU-TEST-012) para probar la paginación.
 
-EN SIMPLE: llena el catálogo con fichas de mentira, cada una con una receta de
+EN SIMPLE: llena el catálogo con fichas de mentira, cada una con una asignación de recursos de
 un solo recurso de prueba. Si un código ya existe, lo salta.
 Uso: python -m scripts.crear_apus_prueba
 """

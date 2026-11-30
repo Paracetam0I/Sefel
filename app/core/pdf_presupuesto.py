@@ -63,7 +63,7 @@ def datosCotizacion(
 ) -> dict:
     """Reúne todo lo que muestra la cotización.
 
-    Los ítems usan el valor del APU (costo de su receta, congelado al aprobar),
+    Los ítems usan el valor del APU (costo de su asignación de recursos, congelado al aprobar),
     que es la base de los porcentajes; así la suma de la tabla coincide con el
     costo directo.
     """

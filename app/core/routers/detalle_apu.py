@@ -1,39 +1,43 @@
 """
-detalle_apu.py — Receta de un APU: agregar, cambiar y quitar recursos.
+detalle_apu.py — Asignación de Materiales y Recursos de un APU: agregar, cambiar y quitar recursos.
 
 EN SIMPLE
     Es la pantalla de un APU ("Radier e=10 cm, m2"). Muestra la lista de
     recursos que lleva (de la Base de Datos), con su cantidad, su costo y el
     costo total del APU, que se recalcula al instante con cada cambio.
     - Buscar un recurso, indicar la cantidad y agregarlo.
-    - Cambiar la cantidad de un recurso o quitarlo de la receta.
+    - Cambiar la cantidad de un recurso o quitarlo de la asignación de recursos.
     Cada cambio también recalcula los presupuestos EN ELABORACIÓN que usan el
     APU (los aprobados mantienen sus precios congelados).
 
 TÉCNICO
     Rutas (ROLES_APU, puesto en el router):
-      GET  /apu/{id}                                  página de la receta
+      GET  /apu/{id}                                  página de la asignación de recursos
       GET  /api/materiales/buscar?q=&apu_id=          fragmento HTMX de resultados
       POST /apu/{id}/recursos                         agregar línea
+      POST /apu/{id}/recursos/nuevo                   crear un recurso nuevo en la Base de
+                                                      Datos y agregarlo al APU (pop-up "Otro")
       POST /apu/{id}/recursos/{detalle_id}            cambiar cantidad
       POST /apu/{id}/recursos/{detalle_id}/eliminar   quitar línea
-    Con HTMX las tres acciones responden el fragmento de la receta
-    (partials/apu/receta.html) que reemplaza a #receta-apu; sin JavaScript
-    redirigen a la página de la receta.
+    Con HTMX las tres acciones responden el fragmento de la asignación de recursos
+    (partials/apu/asignacion.html) que reemplaza a #asignacion-apu; sin JavaScript
+    redirigen a la página de la asignación de recursos.
 """
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, Form, Request
-from fastapi.responses import RedirectResponse
+from fastapi.responses import HTMLResponse, RedirectResponse
+from markupsafe import escape
 from sqlalchemy import func, or_
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, select
 
-from app.core.calculos import recalcularBorradoresConApus, recetaApu
+from app.core.calculos import recalcularBorradoresConApus, asignacionApu
 from app.core.db import getSession
 from app.core.dependencies import CurrentUser, requireRoles
 from app.core.flash import flash
 from app.core.permisos import ROLES_APU
+from app.core.routers.materiales import crearRecurso
 from app.core.validaciones import convertirCantidad
 from app.models.apu import APU
 from app.models.detalle_apu import CANTIDAD_MAXIMA, DetalleAPU
@@ -75,18 +79,18 @@ def _contexto(session: Session, usuario, apu: APU, error: str | None = None) -> 
     return {
         "usuario": usuario,
         "apu": apu,
-        "receta": recetaApu(session, apu),
+        "asignacion": asignacionApu(session, apu),
         "uso": _usoEnPresupuestos(session, apu),
         "categorias": ETIQUETAS_CATEGORIA,
         "error": error,
     }
 
 
-def _renderReceta(request: Request, usuario, session: Session, apu: APU, error: str | None = None):
-    """Fragmento de la receta (HTMX) o página completa."""
+def _renderAsignacion(request: Request, usuario, session: Session, apu: APU, error: str | None = None):
+    """Fragmento de la asignación de recursos (HTMX) o página completa."""
     return templates.TemplateResponse(
         request=request,
-        name="partials/apu/receta.html" if _esHtmx(request) else "apu_receta.html",
+        name="partials/apu/asignacion.html" if _esHtmx(request) else "apu_asignacion.html",
         context=_contexto(session, usuario, apu, error),
         # Sin JavaScript un error se muestra con 400; con HTMX debe ser 200 para que se pinte
         status_code=400 if (error and not _esHtmx(request)) else 200,
@@ -103,22 +107,22 @@ def _despuesDeCambiar(request: Request, usuario, session: Session, apu: APU, men
         mensaje += f" Se recalcularon {recalculados} presupuesto(s) en elaboración."
     flash(request, mensaje, "success")
     if _esHtmx(request):
-        return _renderReceta(request, usuario, session, apu)
+        return _renderAsignacion(request, usuario, session, apu)
     return RedirectResponse(f"/apu/{apu.id}", status_code=303)
 
 
 def _error(request: Request, usuario, session: Session, apu: APU, mensaje: str):
     if _esHtmx(request):
-        return _renderReceta(request, usuario, session, apu, error=mensaje)
+        return _renderAsignacion(request, usuario, session, apu, error=mensaje)
     flash(request, mensaje, "error")
     return RedirectResponse(f"/apu/{apu.id}", status_code=303)
 
 
-# Página de la receta
+# Página de la asignación de recursos
 # ==========================================
 
 @router.get("/apu/{apu_id}")
-def mostrarReceta(
+def mostrarAsignacion(
     apu_id: int,
     request: Request,
     usuario: CurrentUser,
@@ -129,7 +133,7 @@ def mostrarReceta(
         flash(request, "El APU solicitado no existe.", "error")
         return RedirectResponse("/apu", status_code=303)
     return templates.TemplateResponse(
-        request=request, name="apu_receta.html", context=_contexto(session, usuario, apu),
+        request=request, name="apu_asignacion.html", context=_contexto(session, usuario, apu),
     )
 
 
@@ -146,7 +150,7 @@ def buscarMateriales(
     apu_id: int | None = None,
 ):
     """Recursos ACTIVOS cuyo código o nombre contenga `q`; excluye los que ya
-    están en la receta del APU (para cambiarlos se edita su cantidad)."""
+    están en la asignación de recursos del APU (para cambiarlos se edita su cantidad)."""
     termino = q.strip().lower()
     consulta = select(Material).where(Material.is_active.is_(True))
     if termino:
@@ -204,7 +208,7 @@ def agregarRecurso(
     if ya_esta is not None:
         return _error(
             request, usuario, session, apu,
-            f"«{material.name}» ya está en la receta: cambia su cantidad en la tabla.",
+            f"«{material.name}» ya está en la asignación de recursos: cambia su cantidad en la tabla.",
         )
 
     session.add(DetalleAPU(id_apu=apu.id, id_material=material.id, cantidad=cant))
@@ -214,6 +218,69 @@ def agregarRecurso(
         session.rollback()
         return _error(request, usuario, session, apu, "No se pudo agregar el recurso.")
     return _despuesDeCambiar(request, usuario, session, apu, f"Recurso {material.code} agregado.")
+
+
+@router.post("/apu/{apu_id}/recursos/nuevo")
+def crearYAgregarRecurso(
+    apu_id: int,
+    request: Request,
+    usuario: CurrentUser,
+    name: str = Form(""),
+    category: str = Form(""),
+    unit: str = Form(""),
+    unit_cost: str = Form(""),
+    cantidad: str = Form(""),
+    session: Session = Depends(getSession),
+):
+    """Pop-up "Otro / Crear nuevo recurso": crea el recurso en la Base de Datos y lo
+    agrega a la asignación de este APU, sin salir de la pantalla.
+
+    Debe declararse ANTES de /apu/{id}/recursos/{detalle_id}: si no, "nuevo" se
+    tomaría como el id de una línea.
+
+    Con HTMX:
+      - éxito: responde la asignación actualizada (reemplaza #asignacion-apu) y
+        dispara "recurso-creado" para que Alpine cierre el pop-up.
+      - error: responde solo el mensaje dentro del pop-up (HX-Retarget
+        #error-recurso-nuevo); nada se guarda.
+    """
+    apu = session.get(APU, apu_id)
+    if apu is None:
+        flash(request, "El APU solicitado no existe.", "error")
+        return RedirectResponse("/apu", status_code=303)
+
+    def errorEnPopup(mensaje: str):
+        if not _esHtmx(request):
+            return _error(request, usuario, session, apu, mensaje)
+        respuesta = HTMLResponse(
+            '<div class="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700" '
+            f'role="alert">{escape(mensaje)}</div>'
+        )
+        respuesta.headers["HX-Retarget"] = "#error-recurso-nuevo"
+        respuesta.headers["HX-Reswap"] = "innerHTML"
+        return respuesta
+
+    # La cantidad se revisa ANTES de crear el recurso: así un error no deja un
+    # recurso suelto en la Base de Datos
+    cant = convertirCantidad(cantidad, CANTIDAD_MAXIMA)
+    if cant is None:
+        return errorEnPopup(MENSAJE_CANTIDAD)
+
+    material, error = crearRecurso(session, {
+        "name": name, "category": category, "unit": unit,
+        "unit_cost": unit_cost, "description": "",
+    })
+    if error:
+        return errorEnPopup(error)
+
+    session.add(DetalleAPU(id_apu=apu.id, id_material=material.id, cantidad=cant))
+    respuesta = _despuesDeCambiar(
+        request, usuario, session, apu,
+        f"Recurso {material.code} creado en la Base de Datos y agregado al APU.",
+    )
+    if _esHtmx(request):
+        respuesta.headers["HX-Trigger"] = "recurso-creado"
+    return respuesta
 
 
 def _lineaDelApu(session: Session, apu: APU, detalle_id: int) -> DetalleAPU | None:
@@ -237,7 +304,7 @@ def cambiarCantidad(
         return RedirectResponse("/apu", status_code=303)
     detalle = _lineaDelApu(session, apu, detalle_id)
     if detalle is None:
-        return _error(request, usuario, session, apu, "La línea de la receta ya no existe.")
+        return _error(request, usuario, session, apu, "La línea de la asignación de recursos ya no existe.")
 
     cant = convertirCantidad(cantidad, CANTIDAD_MAXIMA)
     if cant is None:
@@ -263,7 +330,7 @@ def quitarRecurso(
         return RedirectResponse("/apu", status_code=303)
     detalle = _lineaDelApu(session, apu, detalle_id)
     if detalle is None:
-        return _error(request, usuario, session, apu, "La línea de la receta ya no existe.")
+        return _error(request, usuario, session, apu, "La línea de la asignación de recursos ya no existe.")
 
     session.delete(detalle)
-    return _despuesDeCambiar(request, usuario, session, apu, "Recurso quitado de la receta.")
+    return _despuesDeCambiar(request, usuario, session, apu, "Recurso quitado de la asignación de recursos.")

@@ -17,7 +17,8 @@
             x-data
             hx-get="/presupuestos/exportar"
             hx-target="#modal-presupuesto-body" hx-swap="innerHTML"
-            @click="$dispatch('abrir-modal-presupuesto')">
+            @click="$dispatch('abrir-modal-presupuesto')"
+            title="Paso 1: pulsa aquí y luego selecciona el proyecto que quieres exportar">
         {{ icono("descargar") }} Exportar
     </button>
     {% if puede(usuario, "presupuestos_edicion") %}
@@ -30,6 +31,11 @@
     </button>
     {% endif %}
 {% endcall %}
+
+<p class="mt-3 flex items-center gap-2 text-sm text-neutral-500" role="note">
+    {{ icono("descargar") }}
+    Para exportar, primero haz clic en el botón «Exportar» y luego selecciona el proyecto.
+</p>
 
 {# Resumen: las claves vienen de _resumen() en el router #}
 {% include "partials/presupuesto/resumen.html" %}

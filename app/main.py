@@ -7,7 +7,7 @@ EN SIMPLE
       2. Instalan los "filtros" que pasa cada petición (middlewares): sesión,
          avisos HTMX y registro en el log.
       3. Conectan las "secciones" (routers): dashboard, Base de Datos,
-         APU (y sus recetas), presupuestos, ítems, clientes, seguimiento y
+         APU (y sus asignaciones de recursos), presupuestos, ítems, clientes, seguimiento y
          administración de usuarios.
       4. Define el login y el logout.
 

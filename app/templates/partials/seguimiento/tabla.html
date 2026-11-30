@@ -29,9 +29,9 @@
 
 <section class="grid grid-cols-2 gap-5 p-5 lg:grid-cols-4" aria-label="Totales">
     {{ stat_card("Presupuestos", totales.cantidad, etiquetas_estado[estado] if estado else "Aprobados, en ejecución y terminados") }}
-    {{ stat_card("Valor de los APU", totales.valor_apu | clp, "Costo directo presupuestado") }}
-    {{ stat_card("Valor real", totales.valor_real | clp, "Gastado según SEFEL") }}
-    {{ stat_card("Saldo", totales.saldo | clp, "Sobrecosto" if totales.saldo < 0 else "Disponible") }}
+    {{ stat_card("Costo estimado", totales.valor_apu | clp, "Suma de los APU de estos presupuestos") }}
+    {{ stat_card("Costo real", totales.valor_real | clp, "Gastado según SEFEL") }}
+    {{ stat_card("Diferencia", totales.saldo | clp, "Sobrecosto (real mayor al estimado)" if totales.saldo < 0 else "Estimado − real") }}
 </section>
 
 <div class="overflow-x-auto">
@@ -42,9 +42,9 @@
                 <th class="th">Nombre</th>
                 <th class="th">Cliente</th>
                 <th class="th">Estado</th>
-                <th class="th text-right">Valor APU</th>
-                <th class="th text-right">Valor real</th>
-                <th class="th text-right">Saldo</th>
+                <th class="th text-right">Costo estimado</th>
+                <th class="th text-right">Costo real</th>
+                <th class="th text-right" title="Costo estimado − costo real">Diferencia</th>
                 <th class="th text-right">Avance</th>
             </tr>
         </thead>

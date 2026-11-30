@@ -1,4 +1,4 @@
-"""Ítems del presupuesto: se elige un APU (receta) y su valor sale de la receta."""
+"""Ítems del presupuesto: se elige un APU (asignación de recursos) y su valor sale de la asignación de recursos."""
 import pytest
 from sqlmodel import select
 
@@ -11,13 +11,13 @@ from tests.fabricas import agregarItem, crearApu, crearMaterial, crearPresupuest
 @pytest.fixture
 def apu(session):
     acero = crearMaterial(session, "Barra acero A630", 2500, unit="kg")
-    return crearApu(session, code="APU-001", name="Acero A630", unit="kg", receta=[(acero, 1.05)])   # $ 2.625
+    return crearApu(session, code="APU-001", name="Acero A630", unit="kg", asignacion=[(acero, 1.05)])   # $ 2.625
 
 
 @pytest.fixture
 def apu_inactivo(session):
     perno = crearMaterial(session, "Perno", 3450)
-    return crearApu(session, code="APU-002", name="Perno de anclaje", unit="un", receta=[(perno, 1)], is_active=False)
+    return crearApu(session, code="APU-002", name="Perno de anclaje", unit="un", asignacion=[(perno, 1)], is_active=False)
 
 
 @pytest.fixture
@@ -39,10 +39,10 @@ def test_buscar_devuelve_solo_apus_activos_con_su_valor(logged_in_client, apu, a
     assert "APU-002" not in response.text
 
 
-def test_buscar_marca_los_apu_sin_receta(logged_in_client, session):
+def test_buscar_marca_los_apu_sin_asignacion(logged_in_client, session):
     crearApu(session, code="SIN-REC")
     html = logged_in_client.get("/api/apu/buscar?q=sin").text
-    assert "Sin receta" in html and "disabled" in html
+    assert "Sin recursos asignados" in html and "disabled" in html
 
 
 def test_buscar_sin_sesion_responde_401(client):
@@ -75,7 +75,7 @@ def test_ficha_rechaza_apu_inactivo(logged_in_client, apu_inactivo):
 # Agregar
 # ==========================================
 
-def test_agregar_item_toma_el_valor_de_la_receta(logged_in_client, session, presupuesto, apu):
+def test_agregar_item_toma_el_valor_de_la_asignacion(logged_in_client, session, presupuesto, apu):
     # Se intenta colar un valor y subtotal falsos: el servidor los ignora
     response = logged_in_client.post(
         url(presupuesto),
@@ -100,12 +100,12 @@ def test_rechaza_cantidad_invalida(logged_in_client, session, presupuesto, apu, 
     assert "La cantidad debe ser un número mayor que 0" in response.text
 
 
-def test_rechaza_apu_inactivo_o_sin_receta(logged_in_client, session, presupuesto, apu_inactivo):
-    sin_receta = crearApu(session, code="SIN-REC")
+def test_rechaza_apu_inactivo_o_sin_asignacion(logged_in_client, session, presupuesto, apu_inactivo):
+    sin_asignacion = crearApu(session, code="SIN-REC")
     r1 = logged_in_client.post(url(presupuesto), data={"id_apu": str(apu_inactivo.id), "cantidad": "1"})
-    r2 = logged_in_client.post(url(presupuesto), data={"id_apu": str(sin_receta.id), "cantidad": "1"})
+    r2 = logged_in_client.post(url(presupuesto), data={"id_apu": str(sin_asignacion.id), "cantidad": "1"})
     assert "APU activo" in r1.text
-    assert "no tiene receta" in r2.text
+    assert "no tiene recursos asignados" in r2.text
     assert session.exec(select(DetallePresupuesto)).first() is None
 
 

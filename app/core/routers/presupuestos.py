@@ -390,7 +390,6 @@ def crear(
     id_cliente: str = Form(""),
     crear_cliente: str = Form(""),
     cliente_rut: str = Form(""),
-    estimate_income: str = Form(""),
     start_date: str = Form(""),
     end_date: str = Form(""),
     description: str = Form(""),
@@ -399,18 +398,19 @@ def crear(
     """POST /presupuestos: valida, resuelve el cliente, asigna el código y guarda.
 
     Se crea En elaboración y sin ítems (totales en 0); el creador queda en id_usuario.
+    El ingreso estimado ya no se pide al crear (queda en 0; si llega, se ignora).
     """
     escrito = {
         **_formularioVacio(),
         "client_name": client_name, "id_cliente": id_cliente, "cliente_rut": cliente_rut,
-        "estimate_income": estimate_income, "start_date": start_date,
+        "start_date": start_date,
         "end_date": end_date, "description": description,
     }
     estado_error = 200 if _esHtmx(request) else 400
 
     try:
         datos = PresupuestoValidacion.model_validate(_fechasONone({
-            "estimate_income": estimate_income, "start_date": start_date,
+            "start_date": start_date,
             "end_date": end_date, "description": description,
         })).model_dump()
     except ValidationError as exc:
@@ -490,7 +490,8 @@ def actualizar(
     try:
         datos = PresupuestoEdicionValidacion.model_validate(
             _fechasONone({
-                "estimate_income": estimate_income,
+                # Opcional: vacío = 0 (sin dato)
+                "estimate_income": estimate_income.strip() or "0",
                 "start_date": start_date, "end_date": end_date,
             }),
             context={"previas": {
@@ -535,7 +536,7 @@ def cambiarEstadoPresupuesto(
     """Aplica la transición si está permitida. Devuelve un mensaje de error o None.
 
     - Aprobar exige al menos un ítem; antes de congelar se toman los precios
-      vigentes de las recetas (recálculo en elaboración).
+      vigentes de las asignaciones de recursos (recálculo en elaboración).
     - Volver a En elaboración descongela: se recalcula con los precios actuales.
     No hace commit.
     """

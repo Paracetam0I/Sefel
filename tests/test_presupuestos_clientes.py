@@ -226,7 +226,7 @@ def test_el_periodo_avanza_con_el_anio(monkeypatch):
 
 def test_eliminar_borrador_borra_sus_items(logged_in_client, session, user):
     p = crearPresupuesto(session, id_usuario=user.id)
-    apu = crearApu(session, receta=[(crearMaterial(session), 1)])
+    apu = crearApu(session, asignacion=[(crearMaterial(session), 1)])
     agregarItem(session, p, apu, 2)
 
     presupuesto_id = p.id_presupuesto  # leer el id ANTES de expirar: luego la fila ya no existe

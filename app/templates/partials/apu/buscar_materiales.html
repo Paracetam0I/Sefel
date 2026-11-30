@@ -1,7 +1,7 @@
 {#
-    partials/apu/buscar_materiales.html — Resultados del buscador de recursos (receta del APU).
+    partials/apu/buscar_materiales.html — Resultados del buscador de recursos (asignación de recursos del APU).
     Cada resultado es un botón: al pulsarlo, Alpine guarda el recurso en `elegido`
-    (estado de la tarjeta "Agregar recurso" de apu_receta.html). Sin petición extra.
+    (estado de la tarjeta "Agregar recurso" de apu_asignacion.html). Sin petición extra.
     Lo devuelve GET /api/materiales/buscar (routers/detalle_apu.py).
 -#}
 {% if materiales %}
@@ -22,7 +22,10 @@
 </ul>
 {% else %}
 <p class="px-3 py-2 text-sm text-gray-500">
-    Sin resultados{% if q %} para «{{ q }}»{% endif %}. Los recursos inactivos o ya incluidos en la receta no aparecen.
-    {% if puede(usuario, "base_datos") %}<a href="/base-datos" class="font-semibold text-sefel-red hover:underline">Ir a la Base de Datos</a>{% endif %}
+    Sin resultados{% if q %} para «{{ q }}»{% endif %}. Los recursos inactivos o ya incluidos en la asignación de recursos no aparecen.
+    <button type="button" class="font-semibold text-sefel-red hover:underline"
+            @click="$dispatch('abrir-recurso-nuevo', { nombre: {{ q | tojson | forceescape }} })">
+        Crear «{{ q or "nuevo recurso" }}» como recurso nuevo
+    </button>
 </p>
 {% endif %}

@@ -1,9 +1,9 @@
-"""Cálculos: costo de los APU (recetas), ítems, totales, porcentajes y saldo.
+"""Cálculos: costo de los APU (asignación de recursos), ítems, totales, porcentajes y saldo.
 
 EN SIMPLE
     Es la "calculadora" del sistema:
       1. Costo de un APU = suma de (cantidad x costo unitario) de cada recurso
-         de su receta. Ej.: 0,10 m3 hormigón a $95.000 + 0,8 h jornal a
+         de su asignación de recursos. Ej.: 0,10 m3 hormigón a $95.000 + 0,8 h jornal a
          $6.250 -> $ 9.500 + $ 5.000 = $ 14.500 por m2.
       2. Cada ítem del presupuesto: cantidad x valor del APU = subtotal.
       3. El presupuesto suma los subtotales -> costo directo.
@@ -28,7 +28,7 @@ Montos CLP enteros, redondeados al peso (0,5 sube). Aritmética con Decimal.
 
 Congelamiento de precios (RN-06): mientras el presupuesto está "En
 elaboración" (DRAFT), recalcularPresupuesto() vuelve a leer el costo de cada
-receta; en cualquier otro estado usa el valor guardado en el ítem.
+asignación de recursos; en cualquier otro estado usa el valor guardado en el ítem.
 """
 from collections import defaultdict
 from datetime import datetime, timezone
@@ -74,15 +74,15 @@ def calcularSaldo(valor_apu: int, valor_real: int) -> int:
     return valor_apu - valor_real
 
 
-# Costo de los APU (recetas)
+# Costo de los APU (asignación de recursos)
 # ==========================================
 
 def costosApus(session: Session, ids_apu: Iterable[int] | None = None) -> dict[int, int]:
     """Costo unitario de varios APU en una sola consulta: {id_apu: costo}.
 
-    Los APU sin receta no aparecen en el dict (su costo es 0: usar .get(id, 0)).
+    Los APU sin recursos asignados no aparecen en el dict (su costo es 0: usar .get(id, 0)).
     Se suma con Decimal y se redondea una sola vez al final, para que el
-    costo del APU coincida con el total de su receta en pantalla.
+    costo del APU coincida con el total de su asignación de recursos en pantalla.
     """
     consulta = (
         select(DetalleAPU.id_apu, DetalleAPU.cantidad, Material.unit_cost)
@@ -101,13 +101,13 @@ def costosApus(session: Session, ids_apu: Iterable[int] | None = None) -> dict[i
 
 
 def costoApu(session: Session, apu: APU | int) -> int:
-    """Costo unitario de un APU = suma de su receta."""
+    """Costo unitario de un APU = suma de su asignación de recursos."""
     apu_id = apu if isinstance(apu, int) else apu.id
     return costosApus(session, [apu_id]).get(apu_id, 0)
 
 
-def recetaApu(session: Session, apu: APU) -> dict:
-    """Todo lo que muestra la vista de receta de un APU.
+def asignacionApu(session: Session, apu: APU) -> dict:
+    """Todo lo que muestra la vista de asignación de recursos de un APU.
 
     Devuelve:
       lineas:        [{"detalle", "material", "costo"}] ordenadas por categoría y nombre
@@ -148,7 +148,7 @@ def recetaApu(session: Session, apu: APU) -> dict:
 
 
 def apusQueUsanMateriales(session: Session, ids_material: Iterable[int]) -> set[int]:
-    """Ids de los APU cuya receta incluye alguno de esos recursos."""
+    """Ids de los APU cuya asignación de recursos incluye alguno de esos recursos."""
     ids = list(set(ids_material))
     if not ids:
         return set()
@@ -201,7 +201,7 @@ def calcularMontos(
 def recalcularPresupuesto(session: Session, presupuesto: Presupuesto) -> Presupuesto:
     """Recalcula ítems, totales y montos del presupuesto.
 
-    En elaboración (DRAFT) toma el costo vigente de cada receta; en los demás
+    En elaboración (DRAFT) toma el costo vigente de cada asignación de recursos; en los demás
     estados respeta los valores congelados. No hace commit: el llamador
     decide cuándo confirmar la transacción.
     """
@@ -239,7 +239,7 @@ def recalcularPresupuesto(session: Session, presupuesto: Presupuesto) -> Presupu
 
 
 def recalcularBorradoresConApus(session: Session, ids_apu: Iterable[int]) -> int:
-    """Tras cambiar un recurso o una receta: recalcula los presupuestos EN
+    """Tras cambiar un recurso o una asignación de recursos: recalcula los presupuestos EN
     ELABORACIÓN que usan esos APU (los aprobados no cambian: precios congelados).
 
     Devuelve cuántos presupuestos se recalcularon. No hace commit.
@@ -284,34 +284,67 @@ def totalesPorCategoria(session: Session, presupuesto: Presupuesto) -> list[dict
         grupo["real"] += detalle.real_subtotal
 
     return [
-        {"categoria": nombre, **valores, "saldo": valores["cotizado"] - valores["real"]}
+        {
+            "categoria": nombre, **valores,
+            "saldo": calcularSaldo(valores["cotizado"], valores["real"]),
+            **diferenciaCostos(valores["cotizado"], valores["real"]),
+        }
         for nombre, valores in sorted(grupos.items())
     ]
 
 
-def lineasSeguimiento(session: Session, presupuesto: Presupuesto) -> list[dict]:
-    """Ítems del presupuesto para el Control de Seguimiento.
+def diferenciaCostos(estimado: int, real: int) -> dict:
+    """Costo estimado vs. costo real de un ítem, una categoría o un presupuesto.
 
-    Cada fila: {"detalle", "apu", "valor_apu", "valor_real", "saldo", "avance"}
-    avance = % del valor del APU ya gastado (None si el valor del APU es 0).
+    - estimado: lo calculado con los APU (cantidad × costo de su asignación de
+      recursos; congelado al aprobar).
+    - real: lo que SEFEL registra en el seguimiento.
+    - diferencia = estimado − real: positiva = ahorro; negativa = sobrecosto.
+    - avance: % del estimado ya gastado (None si el estimado es 0).
+    - estado: "ahorro", "sobrecosto" o "igual" (para colorear en pantalla).
+
+    Ej.: diferenciaCostos(100_000, 120_000) ->
+         {"estimado": 100000, "real": 120000, "diferencia": -20000,
+          "avance": 120.0, "estado": "sobrecosto"}
     """
+    diferencia = calcularSaldo(estimado, real)
+    return {
+        "estimado": estimado,
+        "real": real,
+        "diferencia": diferencia,
+        "avance": round(real / estimado * 100, 1) if estimado else None,
+        "estado": "sobrecosto" if diferencia < 0 else "ahorro" if diferencia > 0 else "igual",
+    }
+
+
+def resumenCostos(presupuesto: Presupuesto) -> dict:
+    """diferenciaCostos() del presupuesto completo (sus totales ya recalculados)."""
+    return diferenciaCostos(presupuesto.total_cotizado, presupuesto.total_real)
+
+
+def lineaSeguimiento(detalle: DetallePresupuesto, apu: APU) -> dict:
+    """Una fila del seguimiento: el ítem, su APU y su diferencia de costos.
+
+    Mantiene las claves históricas (valor_apu, valor_real, saldo) además de
+    las de diferenciaCostos (estimado, real, diferencia, avance, estado).
+    """
+    costos = diferenciaCostos(detalle.subtotal, detalle.real_subtotal)
+    return {
+        "detalle": detalle,
+        "apu": apu,
+        **costos,
+        "valor_apu": costos["estimado"],
+        "valor_real": costos["real"],
+        "saldo": costos["diferencia"],
+    }
+
+
+def lineasSeguimiento(session: Session, presupuesto: Presupuesto) -> list[dict]:
+    """Ítems del presupuesto para el Control de Seguimiento (ver lineaSeguimiento)."""
     filas = session.exec(
         select(DetallePresupuesto, APU)
         .join(APU, APU.id == DetallePresupuesto.id_apu)
         .where(DetallePresupuesto.id_presupuesto == presupuesto.id_presupuesto)
         .order_by(DetallePresupuesto.id)
     ).all()
-    return [
-        {
-            "detalle": detalle,
-            "apu": apu,
-            "valor_apu": detalle.subtotal,
-            "valor_real": detalle.real_subtotal,
-            "saldo": calcularSaldo(detalle.subtotal, detalle.real_subtotal),
-            "avance": (
-                round(detalle.real_subtotal / detalle.subtotal * 100, 1)
-                if detalle.subtotal else None
-            ),
-        }
-        for detalle, apu in filas
-    ]
+    return [lineaSeguimiento(detalle, apu) for detalle, apu in filas]

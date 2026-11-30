@@ -1,8 +1,8 @@
 """
-detalle_apu.py — Receta de un APU: qué recursos lleva y en qué cantidad.
+detalle_apu.py — Asignación de Materiales y Recursos de un APU: qué recursos lleva y en qué cantidad.
 
 EN SIMPLE
-    Un APU ya no tiene un precio escrito a mano: es una RECETA. Por ejemplo,
+    Un APU ya no tiene un precio escrito a mano: es una ASIGNACIÓN DE RECURSOS. Por ejemplo,
     "Radier e=10 cm (m2)" lleva 0,10 m3 de hormigón, 0,8 h de jornal y 1 m2 de
     polietileno. Cada una de esas líneas es un DetalleAPU.
 
@@ -12,11 +12,11 @@ EN SIMPLE
 TÉCNICO
     Tabla intermedia "detalle_apu" entre apu (1..N) y material (1..N).
       - id_apu -> apu.id con ON DELETE CASCADE: si se borra el APU, se borra
-        su receta.
+        su asignación de recursos.
       - id_material -> material.id con ON DELETE RESTRICT: un recurso que está
-        en una receta no se puede borrar (se desactiva, RN-07 del informe).
+        en una asignación de recursos no se puede borrar (se desactiva, RN-07 del informe).
       - (id_apu, id_material) único: un recurso aparece una sola vez por
-        receta; para usar más se cambia la cantidad.
+        asignación de recursos; para usar más se cambia la cantidad.
       - cantidad es decimal (REAL) y > 0: los rendimientos suelen ser 0,35.
 """
 from datetime import datetime, timezone
@@ -30,12 +30,12 @@ if TYPE_CHECKING:
     from app.models.material import Material
 
 
-# Límite razonable para una cantidad de receta (evita errores de tipeo enormes)
+# Límite razonable para una cantidad de asignación de recursos (evita errores de tipeo enormes)
 CANTIDAD_MAXIMA = 1_000_000
 
 
 class DetalleAPU(SQLModel, table=True):
-    """Una línea de la receta: recurso + cantidad."""
+    """Una línea de la asignación de recursos: recurso + cantidad."""
     __tablename__ = "detalle_apu"
 
     __table_args__ = (

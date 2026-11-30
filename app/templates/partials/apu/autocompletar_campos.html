@@ -1,6 +1,6 @@
 {#
     partials/apu/autocompletar_campos.html — Ficha del APU elegido al agregar un ítem.
-    EN SIMPLE: muestra unidad y valor unitario (costo de la receta), que NO se editan;
+    EN SIMPLE: muestra unidad y valor unitario (costo de la asignación de recursos), que NO se editan;
       la persona solo indica la cantidad. El subtotal se ve mientras escribe
       (Alpine, `cantidad` del formulario de presupuesto_detalle.html).
     Lo devuelve GET /api/apu/{id}/autocompletar (routers/items.py) dentro de #campos-apu.
@@ -12,7 +12,7 @@
         <span class="label">APU seleccionado</span>
         <p class="font-semibold text-sefel-black">{{ apu.code }} · {{ apu.name }}</p>
         {% if not costo_apu %}
-        <p class="mt-1 text-sm text-red-700">Este APU no tiene receta: agrégale recursos antes de usarlo.</p>
+        <p class="mt-1 text-sm text-red-700">Este APU no tiene recursos asignados: agrégale recursos antes de usarlo.</p>
         {% endif %}
     </div>
     <div>

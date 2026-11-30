@@ -1,4 +1,4 @@
-﻿"""APU como receta: crear, código automático, código/nombre bloqueados y costo calculado."""
+﻿"""APU como asignación de recursos: crear, código automático, código/nombre bloqueados y costo calculado."""
 from sqlmodel import select
 
 from app.models.apu import APU
@@ -13,7 +13,7 @@ DATOS_APU = {
 }
 
 
-def test_crear_apu_abre_su_receta(logged_in_client, session):
+def test_crear_apu_abre_su_asignacion(logged_in_client, session):
     response = logged_in_client.post("/apu", data=DATOS_APU, follow_redirects=False)
 
     apu = session.exec(select(APU)).one()
@@ -24,7 +24,7 @@ def test_crear_apu_abre_su_receta(logged_in_client, session):
     assert not hasattr(apu, "unit_cost")          # el costo ya no es columna
 
 
-def test_crear_apu_con_htmx_redirige_a_la_receta(logged_in_client, session):
+def test_crear_apu_con_htmx_redirige_a_la_asignacion(logged_in_client, session):
     response = logged_in_client.post("/apu", data=DATOS_APU, headers=HTMX)
     apu = session.exec(select(APU)).one()
     assert response.status_code == 200
@@ -87,10 +87,10 @@ def test_rechazar_nombre_vacio(logged_in_client):
     assert "nombre" in response.text.lower()
 
 
-def test_listado_muestra_el_costo_de_la_receta(logged_in_client, session):
+def test_listado_muestra_el_costo_de_la_asignacion(logged_in_client, session):
     cemento = crearMaterial(session, "Cemento", 6490)
     jornal = crearMaterial(session, "Jornal", 5000)
-    crearApu(session, code="OG-1", receta=[(cemento, 0.5), (jornal, 2)])   # 3.245 + 10.000
+    crearApu(session, code="OG-1", asignacion=[(cemento, 0.5), (jornal, 2)])   # 3.245 + 10.000
 
     html = logged_in_client.get("/apu").text
     assert "$ 13.245" in html

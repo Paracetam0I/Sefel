@@ -1,15 +1,19 @@
 {#
-    apu_receta.html — Receta de un APU (GET /apu/{id}, routers/detalle_apu.py).
+    apu_asignacion.html — Asignación de Materiales y Recursos de un APU (GET /apu/{id}, routers/detalle_apu.py).
     EN SIMPLE: arriba, los datos del APU y su costo; al medio, el buscador para
-      agregar recursos de la Base de Datos con su cantidad; abajo, la receta con el
+      agregar recursos de la Base de Datos con su cantidad; abajo, la asignación de recursos con el
       costo de cada recurso. El costo total se recalcula mientras escribes y se
       guarda al cambiar una cantidad.
     TÉCNICO:
-      - #receta-apu contiene partials/apu/receta.html; agregar/cambiar/quitar
-        responden ese fragmento (hx-target="#receta-apu").
+      - #asignacion-apu contiene partials/apu/asignacion.html; agregar/cambiar/quitar
+        responden ese fragmento (hx-target="#asignacion-apu").
       - Buscador: hx-get /api/materiales/buscar?apu_id=… -> #resultados-materiales;
         al elegir, Alpine guarda el recurso en `elegido` (sin otra petición).
-      - recetaEnVivo() (script abajo) calcula subtotales y total en el navegador.
+      - asignacionEnVivo() (script abajo) calcula subtotales y total en el navegador.
+      - "Otro / Crear nuevo recurso" abre un pop-up (Alpine `nuevoAbierto`) que hace
+        hx-post /apu/{id}/recursos/nuevo: crea el recurso en la Base de Datos y lo
+        agrega a este APU. Éxito -> reemplaza #asignacion-apu y el evento
+        "recurso-creado" cierra el pop-up; error -> se pinta en #error-recurso-nuevo.
 -#}
 {% extends "base.html" %}
 {% from "partials/ui.html" import icono, encabezado %}
@@ -17,7 +21,7 @@
 {% block title %}APU {{ apu.code }}{% endblock title %}
 
 {% block content %}
-{% call encabezado(apu.code ~ " · " ~ apu.name, "Unidad: " ~ apu.unit ~ (" · " ~ apu.category if apu.category else "") ~ ("" if apu.is_active else " · INACTIVO")) %}
+{% call encabezado(apu.code ~ " · " ~ apu.name, "Asignación de Materiales y Recursos · Unidad: " ~ apu.unit ~ (" · " ~ apu.category if apu.category else "") ~ ("" if apu.is_active else " · INACTIVO")) %}
     <a href="/apu" class="btn btn-outline">{{ icono("anterior") }} Volver a APU</a>
     <button type="button" class="btn btn-outline"
             x-data
@@ -34,14 +38,30 @@
 
 {# Agregar recurso #}
 <section class="card mt-8 p-6"
-         x-data="{ elegido: null, cantidad: '', get subtotal() { return this.elegido ? Math.round((parseFloat(String(this.cantidad).replace(',', '.')) || 0) * this.elegido.precio) : 0 } }">
-    <h2 class="text-lg font-bold text-sefel-black">Agregar recurso a la receta</h2>
+         x-data="{
+             elegido: null, cantidad: '',
+             get subtotal() { return this.elegido ? Math.round((parseFloat(String(this.cantidad).replace(',', '.')) || 0) * this.elegido.precio) : 0 },
+             nuevoAbierto: false,
+             abrirNuevo(nombre) {
+                 this.nuevoAbierto = true;
+                 this.$nextTick(() => {
+                     const f = this.$refs.formNuevo;
+                     f.reset();
+                     f.elements.name.value = nombre || '';
+                     document.getElementById('error-recurso-nuevo').innerHTML = '';
+                     f.elements.name.focus();
+                 });
+             }
+         }"
+         @abrir-recurso-nuevo="abrirNuevo($event.detail && $event.detail.nombre)"
+         @recurso-creado.window="nuevoAbierto = false; document.getElementById('resultados-materiales').innerHTML = ''; $refs.buscar.value = ''">
+    <h2 class="text-lg font-bold text-sefel-black">Agregar recurso a la asignación</h2>
     <p class="mt-1 text-sm text-neutral-500">Busca en la Base de Datos, elige el recurso e indica cuánto lleva una unidad ({{ apu.unit }}) de este APU.</p>
 
     <div class="mt-5 flex flex-wrap items-center gap-3">
         <div class="relative min-w-64 flex-1">
             <span class="pointer-events-none absolute inset-y-0 left-3.5 flex items-center text-neutral-400">{{ icono("buscar") }}</span>
-            <input id="buscar-material" type="search" name="q" autocomplete="off"
+            <input id="buscar-material" type="search" name="q" autocomplete="off" x-ref="buscar"
                    placeholder="Buscar recurso por código o nombre…" class="field w-full pl-10"
                    @keydown.enter.prevent
                    hx-get="/api/materiales/buscar?apu_id={{ apu.id }}"
@@ -59,13 +79,17 @@
             <option value="{{ clave }}">{{ etiqueta }}</option>
             {% endfor %}
         </select>
+        <button type="button" class="btn btn-outline" @click="abrirNuevo($refs.buscar.value)">
+            {{ icono("mas") }} Otro / Crear nuevo recurso
+        </button>
     </div>
+    <p class="mt-2 text-xs text-neutral-500">¿No está en la Base de Datos? Usa «Otro / Crear nuevo recurso»: se crea allí y se agrega a este APU sin salir de esta pantalla.</p>
     <div id="resultados-materiales" class="mt-2" x-show="!elegido"></div>
 
     <form x-show="elegido" x-cloak
           method="post" action="/apu/{{ apu.id }}/recursos"
           hx-post="/apu/{{ apu.id }}/recursos"
-          hx-target="#receta-apu" hx-swap="innerHTML"
+          hx-target="#asignacion-apu" hx-swap="innerHTML"
           @htmx:after-request="if ($event.detail.successful) { elegido = null; cantidad = ''; $el.reset(); document.getElementById('resultados-materiales').innerHTML = '' }"
           class="mt-4 grid grid-cols-1 items-end gap-4 rounded-lg border border-gray-200 p-4 sm:grid-cols-4">
         <input type="hidden" name="id_material" :value="elegido ? elegido.id : ''">
@@ -85,13 +109,66 @@
         </div>
         <div class="flex justify-end gap-3 sm:col-span-4">
             <button type="button" class="btn btn-outline" @click="elegido = null; cantidad = ''">Elegir otro</button>
-            <button type="submit" class="btn btn-primary">{{ icono("mas") }} Agregar a la receta</button>
+            <button type="submit" class="btn btn-primary">{{ icono("mas") }} Agregar a la asignación</button>
         </div>
     </form>
+
+    {# Pop-up "Otro / Crear nuevo recurso" #}
+    <div x-show="nuevoAbierto" x-cloak x-transition.opacity
+         class="fixed inset-0 z-[60] flex items-center justify-center bg-black/40 p-4"
+         @click.self="nuevoAbierto = false"
+         @keydown.escape.stop.prevent="nuevoAbierto = false"
+         role="dialog" aria-modal="true" aria-labelledby="titulo-recurso-nuevo">
+        <form x-ref="formNuevo" class="card w-full max-w-xl p-6"
+              method="post" action="/apu/{{ apu.id }}/recursos/nuevo"
+              hx-post="/apu/{{ apu.id }}/recursos/nuevo"
+              hx-target="#asignacion-apu" hx-swap="innerHTML">
+            <h3 id="titulo-recurso-nuevo" class="text-lg font-bold text-sefel-black">Crear nuevo recurso</h3>
+            <p class="mt-1 text-sm text-neutral-500">
+                Se guarda en la Base de Datos (con su código automático) y se agrega a este APU.
+            </p>
+
+            <div id="error-recurso-nuevo" class="mt-4" aria-live="polite"></div>
+
+            <div class="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <div class="sm:col-span-2">
+                    <label for="nuevo-nombre" class="label">Nombre</label>
+                    <input id="nuevo-nombre" name="name" required maxlength="150" class="field w-full"
+                           pattern="{{ REGLAS_HTML.texto_puntuacion.patron }}" title="{{ REGLAS_HTML.texto_puntuacion.ayuda }}"
+                           placeholder="Ej. Cemento especial saco 25 kg">
+                </div>
+                <div>
+                    <label for="nuevo-categoria" class="label">Categoría</label>
+                    <select id="nuevo-categoria" name="category" required class="field select w-full">
+                        {% for clave, etiqueta in categorias.items() %}
+                        <option value="{{ clave }}">{{ etiqueta }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+                <div>
+                    <label for="nuevo-unidad" class="label">Unidad</label>
+                    <input id="nuevo-unidad" name="unit" required maxlength="30" class="field w-full" placeholder="Ej. saco, kg, h, m3">
+                </div>
+                <div>
+                    <label for="nuevo-costo" class="label">Costo unitario (CLP)</label>
+                    <input id="nuevo-costo" name="unit_cost" type="number" min="0" step="1" required class="field w-full" placeholder="Ej. 6490">
+                </div>
+                <div>
+                    <label for="nuevo-cantidad" class="label">Cantidad en este APU <span class="font-normal text-neutral-500">(por {{ apu.unit }})</span></label>
+                    <input id="nuevo-cantidad" name="cantidad" type="number" min="0.0001" step="any" required class="field w-full" placeholder="Ej. 0,35">
+                </div>
+            </div>
+
+            <div class="mt-6 flex justify-end gap-3 border-t border-gray-100 pt-5">
+                <button type="button" class="btn btn-outline" @click="nuevoAbierto = false">Cancelar</button>
+                <button type="submit" class="btn btn-primary">{{ icono("mas") }} Crear y agregar</button>
+            </div>
+        </form>
+    </div>
 </section>
 
-<section id="receta-apu" class="mt-8">
-    {% include "partials/apu/receta.html" %}
+<section id="asignacion-apu" class="mt-8">
+    {% include "partials/apu/asignacion.html" %}
 </section>
 {% endblock content %}
 
@@ -101,8 +178,8 @@
     window.formatoClp = function (valor) {
         return "$ " + Math.round(valor || 0).toLocaleString("es-CL");
     };
-    // Estado Alpine de la tabla de la receta: subtotales y total en vivo
-    window.recetaEnVivo = function (lineas) {
+    // Estado Alpine de la tabla de la asignación de recursos: subtotales y total en vivo
+    window.asignacionEnVivo = function (lineas) {
         return {
             lineas: lineas,
             numero(texto) { return parseFloat(String(texto).replace(",", ".")) || 0; },

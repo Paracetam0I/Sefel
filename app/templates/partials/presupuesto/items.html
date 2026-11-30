@@ -1,7 +1,7 @@
 {#
     partials/presupuesto/items.html — APU de un presupuesto: agregar, cambiar cantidad y quitar.
     EN SIMPLE: si el presupuesto está En elaboración: 1) buscas un APU del catálogo,
-      2) lo eliges (se ve su unidad y el valor de su receta), 3) indicas la cantidad
+      2) lo eliges (se ve su unidad y el valor de su asignación de recursos), 3) indicas la cantidad
       y pulsas "Agregar". Abajo aparece al instante en la tabla con su subtotal.
       Cada cambio se guarda en el momento (no hace falta "Guardar cambios").
     Se usa en dos lugares:
@@ -25,6 +25,9 @@
 {% set compacto = vista == "modal" %}
 {% set editable = presupuesto.es_editable %}
 {% set base_url = "/presupuestos/" ~ presupuesto.id_presupuesto ~ "/items" %}
+{# Aprobado o posterior: además del estimado, costo real y diferencia por ítem #}
+{% set con_real = presupuesto.tiene_seguimiento and not compacto %}
+{% from "partials/ui.html" import saldo %}
 
 <div id="items-presupuesto"
      hx-target="this" hx-swap="outerHTML"
@@ -34,7 +37,14 @@
     {% if editable %}
     <section class="{{ 'rounded-lg border border-gray-200 p-5' if compacto else 'card p-6' }}">
         <h2 class="{{ 'text-base' if compacto else 'text-lg' }} font-bold text-sefel-black">Agregar APU</h2>
-        <p class="mt-1 text-sm text-neutral-500">Busca un APU del catálogo, indica la cantidad y agrégalo. Se guarda al instante.</p>
+        <p class="mt-1 text-sm text-neutral-600">
+            Selecciona un APU (Asignación de Materiales y Recursos) para agregarlo al presupuesto.
+        </p>
+        <ol class="mt-2 flex flex-wrap gap-x-5 gap-y-1 text-xs text-neutral-500" aria-label="Pasos">
+            <li><strong class="text-sefel-black">1.</strong> Busca y haz clic en un APU de la lista</li>
+            <li><strong class="text-sefel-black">2.</strong> Indica la cantidad</li>
+            <li><strong class="text-sefel-black">3.</strong> Pulsa «Agregar al presupuesto» (se guarda al instante)</li>
+        </ol>
 
         {% if error %}
         <div class="mt-4 rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-700" role="alert">{{ error }}</div>
@@ -48,26 +58,28 @@
 
             {# 1) Buscador de APU #}
             <div>
-                <label for="buscar-apu" class="label">APU (receta)</label>
+                <label for="buscar-apu" class="label">1. Selecciona un APU</label>
                 <input id="buscar-apu" type="search" name="q"
-                       placeholder="Buscar por código o nombre…" autocomplete="off"
+                       placeholder="Escribe el código o el nombre del APU…" autocomplete="off"
                        class="field w-full"
                        @keydown.enter.prevent
                        hx-get="/api/apu/buscar"
                        hx-trigger="input changed delay:300ms, search, focus once"
                        hx-target="#resultados-apu" hx-swap="innerHTML">
+                <p class="mt-1 text-xs text-neutral-500">Al hacer clic en un resultado, el APU queda seleccionado abajo con su unidad y su costo.</p>
                 <div id="resultados-apu" class="mt-2"></div>
             </div>
 
-            {# 2) Ficha del APU elegido (unidad y valor de la receta, solo lectura) #}
+            {# 2) Ficha del APU elegido (unidad y valor de la asignación de recursos, solo lectura) #}
             <div id="campos-apu">
-                {% if apu %}{% include "partials/apu/autocompletar_campos.html" %}{% endif %}
+                {% if apu %}{% include "partials/apu/autocompletar_campos.html" %}
+                {% else %}<p class="rounded-lg border border-dashed border-gray-300 p-3 text-sm text-neutral-500">Todavía no has seleccionado un APU.</p>{% endif %}
             </div>
 
             {# 3) Cantidad y descripción #}
             <div class="grid grid-cols-1 gap-5 sm:grid-cols-3">
                 <div>
-                    <label for="cantidad" class="label">Cantidad</label>
+                    <label for="cantidad" class="label">2. Cantidad</label>
                     <input id="cantidad" name="cantidad" type="number" min="0.0001" step="any" required
                            x-model="cantidad" class="field w-full">
                 </div>
@@ -79,9 +91,23 @@
                 </div>
             </div>
 
-            <div class="flex justify-end">
-                <button type="submit" class="btn btn-primary">{{ icono("mas") }} Agregar al presupuesto</button>
+            <div class="flex flex-wrap items-center justify-end gap-3 border-t border-gray-100 pt-4">
+                <button type="submit" class="btn btn-primary">{{ icono("mas") }} 3. Agregar al presupuesto</button>
+                {% if compacto %}
+                {# Modal: envía el formulario del presupuesto (arriba), que guarda, cierra el modal y deja el listado #}
+                <button type="submit" form="form-presupuesto" class="btn btn-outline"
+                        @click="if (document.querySelector('#campos-apu input[name=id_apu]')
+                                    && !confirm('Seleccionaste un APU pero no lo agregaste. ¿Salir sin agregarlo?')) $event.preventDefault()">
+                    Guardar y salir
+                </button>
+                {% else %}
+                {# Detalle: si hay un APU seleccionado lo agrega; luego vuelve al listado #}
+                <button type="submit" name="salir" value="1" formnovalidate class="btn btn-outline">
+                    Guardar y salir
+                </button>
+                {% endif %}
             </div>
+            <p class="text-right text-xs text-neutral-500">«Guardar y salir» guarda los cambios y vuelve al listado de presupuestos.</p>
         </form>
     </section>
     {% endif %}
@@ -103,7 +129,11 @@
                         {% endif %}
                         <th class="th text-right">Cantidad</th>
                         {% if not compacto %}<th class="th text-right">Valor unitario (APU)</th>{% endif %}
-                        <th class="th text-right">Subtotal</th>
+                        <th class="th text-right">{{ "Costo estimado" if con_real else "Subtotal" }}</th>
+                        {% if con_real %}
+                        <th class="th text-right">Costo real</th>
+                        <th class="th text-right" title="Costo estimado − costo real">Diferencia</th>
+                        {% endif %}
                         {% if editable %}<th class="th"><span class="sr-only">Acciones</span></th>{% endif %}
                     </tr>
                 </thead>
@@ -131,6 +161,10 @@
                         </td>
                         {% if not compacto %}<td class="td whitespace-nowrap text-right text-neutral-700">{{ item.estimated_unit_cost | clp }}</td>{% endif %}
                         <td class="td whitespace-nowrap text-right font-bold text-sefel-black">{{ item.subtotal | clp }}</td>
+                        {% if con_real %}
+                        <td class="td whitespace-nowrap text-right text-neutral-700">{{ item.real_subtotal | clp }}</td>
+                        <td class="td whitespace-nowrap text-right">{{ saldo(item.subtotal - item.real_subtotal) }}</td>
+                        {% endif %}
                         {% if editable %}
                         <td class="td text-right">
                             <div class="flex items-center justify-end gap-3">
@@ -152,7 +186,7 @@
                     </tr>
                     {% else %}
                     <tr>
-                        <td colspan="7" class="td py-8 text-center text-neutral-500">
+                        <td colspan="9" class="td py-8 text-center text-neutral-500">
                             Todavía no hay APU en este presupuesto.
                         </td>
                     </tr>

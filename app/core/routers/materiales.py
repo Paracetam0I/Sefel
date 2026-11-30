@@ -5,7 +5,7 @@ EN SIMPLE
     Es la pestaña "Base de Datos" (la hoja BASE DE DATOS del Excel): todos los
     insumos con su unidad y costo, separados por categoría fija (Materiales,
     Recurso humano, Maquinaria y equipo, Proveedores). Desde aquí se mantienen
-    los precios; los APU (recetas) los usan.
+    los precios; los APU (asignación de recursos) los usan.
 
     - Al crear un recurso, el código se asigna solo (MAT-0001, RH-0001...).
     - No se puede repetir un nombre dentro de la misma categoría.
@@ -149,6 +149,33 @@ def nombreRepetido(
     return None
 
 
+def crearRecurso(session: Session, escrito: dict) -> tuple[Material | None, str | None]:
+    """Valida y guarda un recurso nuevo. Devuelve (recurso, None) o (None, mensaje de error).
+
+    La usan la Base de Datos (POST /base-datos) y la creación rápida desde la
+    Asignación de Materiales y Recursos de un APU (POST /apu/{id}/recursos/nuevo),
+    así ambas aplican las mismas reglas: datos válidos, sin nombre repetido en
+    la categoría y código correlativo por categoría (MAT-0001...). Hace commit.
+    """
+    try:
+        datos = MaterialValidacion.model_validate(escrito).model_dump()
+    except ValidationError as exc:
+        return None, _mensajeError(exc)
+
+    categoria = datos["category"].value
+    repetido = nombreRepetido(session, datos["name"], categoria)
+    if repetido is not None:
+        return None, (
+            f"Ya existe el recurso «{repetido.name}» ({repetido.code}) en "
+            f"{ETIQUETAS_CATEGORIA[categoria]}. No se puede duplicar."
+        )
+
+    nuevo = Material(**datos, code="")
+    if not conGuardadoReintentando(session, nuevo, lambda: siguienteCodigoMaterial(session, categoria)):
+        return None, "No se pudo guardar. Comprueba que el nombre no esté repetido en la categoría."
+    return nuevo, None
+
+
 def _renderFormulario(
     request: Request,
     usuario,
@@ -208,7 +235,7 @@ def _renderLista(
     filtros = {k: v for k, v in {"q": q, "categoria": categoria, "estado": estado}.items() if v}
     base_url = LISTA_URL + "?" + (urlencode(filtros) + "&" if filtros else "")
 
-    # Cuántas recetas usan cada recurso visible (para avisar al desactivar)
+    # Cuántas asignaciones de recursos usan cada recurso visible (para avisar al desactivar)
     usos = dict(session.exec(
         select(DetalleAPU.id_material, func.count())
         .where(DetalleAPU.id_material.in_([m.id for m in visibles] or [0]))
@@ -297,31 +324,9 @@ def crear(
     }
     estado_error = 200 if _esHtmx(request) else 400
 
-    try:
-        datos = MaterialValidacion.model_validate(escrito).model_dump()
-    except ValidationError as exc:
-        return _renderFormulario(request, usuario, escrito, "crear", _mensajeError(exc), estado_error)
-
-    categoria = datos["category"].value
-    repetido = nombreRepetido(session, datos["name"], categoria)
-    if repetido is not None:
-        return _renderFormulario(
-            request, usuario, escrito, "crear",
-            f"Ya existe el recurso «{repetido.name}» ({repetido.code}) en "
-            f"{ETIQUETAS_CATEGORIA[categoria]}. No se puede duplicar.",
-            estado_error,
-        )
-
-    nuevo = Material(**datos, code="")
-    guardado = conGuardadoReintentando(
-        session, nuevo, lambda: siguienteCodigoMaterial(session, categoria),
-    )
-    if not guardado:
-        return _renderFormulario(
-            request, usuario, escrito, "crear",
-            "No se pudo guardar. Comprueba que el nombre no esté repetido en la categoría.",
-            estado_error,
-        )
+    nuevo, error = crearRecurso(session, escrito)
+    if error:
+        return _renderFormulario(request, usuario, escrito, "crear", error, estado_error)
 
     flash(request, f"Recurso {nuevo.code} creado correctamente.", "success")
     return _respuestaGuardado(request, usuario, session, nuevo.id)
@@ -413,7 +418,7 @@ def cambiarEstado(
     session: Session = Depends(getSession),
 ):
     """Invierte activo <-> inactivo. Un recurso inactivo no se puede agregar a
-    recetas nuevas; las recetas que ya lo tienen lo conservan."""
+    asignaciones de recursos nuevas; las asignaciones de recursos que ya lo tienen lo conservan."""
     material = session.get(Material, material_id)
     if material is None:
         flash(request, "El recurso solicitado no existe.", "error")

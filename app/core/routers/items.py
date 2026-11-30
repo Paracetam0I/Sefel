@@ -1,10 +1,10 @@
 """
-items.py — Ítems de un presupuesto: agregar APU (recetas), cambiar cantidad y quitar.
+items.py — Ítems de un presupuesto: agregar APU (asignación de recursos), cambiar cantidad y quitar.
 
 EN SIMPLE
     Es la pantalla de detalle de un presupuesto. Se busca un APU del catálogo,
     se indica la cantidad (acepta decimales) y se agrega. El valor unitario NO
-    se escribe: es el costo de la receta del APU. Debajo se ven los ítems ya
+    se escribe: es el costo de la asignación de recursos del APU. Debajo se ven los ítems ya
     agregados con su subtotal; mientras el presupuesto está En elaboración se
     puede cambiar la cantidad o quitar un ítem. Cada cambio recalcula los
     totales.
@@ -21,7 +21,7 @@ TÉCNICO
       POST /presupuestos/{id}/items/{item_id}           cambiar cantidad/descripción
       POST /presupuestos/{id}/items/{item_id}/eliminar  quitar ítem
     Flujo al guardar: validar -> crear DetallePresupuesto -> flush ->
-    recalcularPresupuesto (toma el costo vigente de la receta) -> commit.
+    recalcularPresupuesto (toma el costo vigente de la asignación de recursos) -> commit.
 
     Dos modos de respuesta para agregar/cambiar/quitar:
       - HTMX (detalle o modal "Editar presupuesto"): devuelve solo el panel
@@ -36,11 +36,11 @@ from fastapi.responses import RedirectResponse
 from sqlalchemy import func, or_
 from sqlmodel import Session, select
 
-from app.core.calculos import costoApu, costosApus, recalcularPresupuesto
+from app.core.calculos import costoApu, costosApus, recalcularPresupuesto, resumenCostos
 from app.core.db import getSession
 from app.core.dependencies import CurrentUser, requireRoles
 from app.core.permisos import ROLES_PRESUPUESTOS_EDICION
-from app.core.flash import flash
+from app.core.flash import flash, redirigirHtmx
 from app.core.validaciones import convertirCantidad
 from app.models.apu import APU
 from app.models.detalle_apu import DetalleAPU
@@ -117,6 +117,7 @@ def contextoItems(
         "costo_apu": costoApu(session, apu) if apu else None,
         "error": error,
         "aviso": aviso,
+        "costos": resumenCostos(presupuesto),
     }
 
 
@@ -132,6 +133,14 @@ def _renderPanel(request: Request, session: Session, presupuesto: Presupuesto, v
     # El listado de presupuestos (si está en pantalla, detrás del modal) recalcula sus totales
     respuesta.headers["HX-Trigger"] = "recargar-presupuestos"
     return respuesta
+
+
+def _volverAlListado(request: Request, mensaje: str):
+    """"Guardar y salir": aviso + listado de presupuestos (HX-Redirect con HTMX)."""
+    flash(request, mensaje, "success")
+    if _esHtmx(request):
+        return redirigirHtmx(LISTA_URL)
+    return RedirectResponse(LISTA_URL, status_code=303)
 
 
 def _renderDetalle(
@@ -156,6 +165,7 @@ def _renderDetalle(
             "costo_apu": costoApu(session, apu) if apu else None,
             "error": error,
             "items": _itemsDelPresupuesto(session, presupuesto),
+            "costos": resumenCostos(presupuesto),
         },
         status_code=status_code,
     )
@@ -204,7 +214,7 @@ def autocompletarApu(
     request: Request,
     session: Session = Depends(getSession),
 ):
-    """Al elegir un APU, devuelve su ficha (unidad y valor de la receta) para el formulario."""
+    """Al elegir un APU, devuelve su ficha (unidad y valor de la asignación de recursos) para el formulario."""
     apu = session.get(APU, apu_id)
     if apu is None or not apu.is_active:
         raise HTTPException(status_code=404, detail="APU no encontrado")
@@ -249,13 +259,22 @@ def crearItem(
     cantidad: str | None = Form(None),
     descripcion: str = Form(""),
     vista: str = Form("detalle"),
+    salir: str = Form(""),
     session: Session = Depends(getSession),
 ):
-    """Agrega un APU al presupuesto y recalcula sus totales."""
+    """Agrega un APU al presupuesto y recalcula sus totales.
+
+    Con `salir` ("Guardar y salir"): si hay un APU seleccionado lo agrega y
+    después vuelve al listado; si no hay ninguno, vuelve directo (cada cambio
+    ya quedó guardado al hacerlo). Si hay un error, se queda para mostrarlo.
+    """
     presupuesto = session.get(Presupuesto, presupuesto_id)
     if presupuesto is None:
         flash(request, "El presupuesto solicitado no existe.", "error")
         return RedirectResponse(LISTA_URL, status_code=303)
+
+    if salir and not id_apu.strip():
+        return _volverAlListado(request, f"Presupuesto {presupuesto.code} guardado.")
 
     datos = {"cantidad": cantidad or "", "descripcion": descripcion}
 
@@ -272,7 +291,7 @@ def crearItem(
     elif apu_valido is None:
         error = "Selecciona un APU activo del catálogo."
     elif session.exec(select(DetalleAPU.id).where(DetalleAPU.id_apu == apu_valido.id)).first() is None:
-        error = f"El APU {apu_valido.code} no tiene receta (costo $ 0). Agrégale recursos primero."
+        error = f"El APU {apu_valido.code} no tiene recursos asignados (costo $ 0). Agrégale recursos primero."
     elif cant is None:
         error = MENSAJE_CANTIDAD
     elif len(descripcion.strip()) > 500:
@@ -291,7 +310,7 @@ def crearItem(
         id_apu=apu_valido.id,
         unit=apu_valido.unit,                  # copia de la unidad del APU
         cantidad=cant,
-        estimated_unit_cost=0,                 # lo completa recalcularPresupuesto (receta)
+        estimated_unit_cost=0,                 # lo completa recalcularPresupuesto (asignación de recursos)
         subtotal=0,
         descripcion=descripcion.strip() or None,
     )
@@ -302,6 +321,8 @@ def crearItem(
     session.commit()
 
     mensaje = f"APU {apu_valido.code} agregado al presupuesto."
+    if salir:
+        return _volverAlListado(request, f"{mensaje} Presupuesto {presupuesto.code} guardado.")
     if _esHtmx(request):
         return _renderPanel(request, session, presupuesto, vista, aviso=mensaje)
     flash(request, mensaje, "success")

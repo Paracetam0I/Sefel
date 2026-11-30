@@ -3,7 +3,7 @@ Seed de presupuestos de ejemplo, con sus ítems (APU asignados) y porcentajes.
 
 - Siembra primero la Base de Datos y el catálogo de APU (scripts.seed_apus) si faltan.
 - Crea los clientes que falten (uno por nombre).
-- Los ítems toman el valor de la receta de cada APU; los presupuestos que no
+- Los ítems toman el valor de la asignación de recursos de cada APU; los presupuestos que no
   están En elaboración quedan con precios congelados y con valores reales de
   ejemplo para el Control de Seguimiento (factor_real x valor del APU).
 - Los presupuestos quedan a nombre del usuario 'presupuestos' (o del primer
@@ -137,7 +137,7 @@ def sembrarPresupuestos(session: Session) -> int:
             code=data.code,
             client_name=cliente.name,
             description=data.description,
-            # Se arma En elaboración para que tome el valor de las recetas
+            # Se arma En elaboración para que tome el valor de las asignaciones de recursos
             status=StatusPresupuestos.DRAFT,
             estimate_income=data.estimate_income,
             start_date=data.start_date,
@@ -157,7 +157,7 @@ def sembrarPresupuestos(session: Session) -> int:
                 id_apu=apu.id,
                 unit=apu.unit,
                 cantidad=cantidad,
-                estimated_unit_cost=0,   # lo completa recalcularPresupuesto (receta)
+                estimated_unit_cost=0,   # lo completa recalcularPresupuesto (asignación de recursos)
                 subtotal=0,
             ))
         session.flush()

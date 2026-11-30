@@ -1,13 +1,13 @@
 """
-apu.py — Catálogo de APU (recetas): listar, crear, editar y activar/desactivar.
+apu.py — Catálogo de APU (asignación de recursos): listar, crear, editar y activar/desactivar.
 
 EN SIMPLE
-    Es la pantalla del catálogo de partidas. Cada APU es una RECETA: su costo
+    Es la pantalla del catálogo de partidas. Cada APU es una ASIGNACIÓN DE RECURSOS: su costo
     no se escribe, se calcula con los recursos de la Base de Datos que lleva
-    (ver detalle_apu.py, la pantalla de la receta).
+    (ver detalle_apu.py, la pantalla de la asignación de recursos).
     - Crear: nombre, unidad, categoría y descripción. El código lo asigna
       siempre el sistema (APU-0001, APU-0002...). Al guardar se abre la
-      receta para agregarle recursos.
+      asignación de recursos para agregarle recursos.
     - Categoría: se elige de un desplegable; "Otro…" abre un pop-up que
       guarda una categoría nueva (POST /apu/categorias) y la deja elegida.
     - Editar: código y nombre quedan bloqueados.
@@ -17,12 +17,12 @@ TÉCNICO
     Rutas (todas exigen ROLES_APU, puesto en el router):
       GET  /apu                 -> lista (página completa o solo la tabla si es HTMX)
       GET  /apu/nuevo           -> formulario de creación
-      POST /apu                 -> crear (y redirige a la receta)
+      POST /apu                 -> crear (y redirige a la asignación de recursos)
       POST /apu/categorias      -> agregar categoría (JSON, lo usa el pop-up "Otro…")
       GET  /apu/{id}/editar     -> formulario de edición
       POST /apu/{id}            -> guardar edición
       POST /apu/{id}/estado     -> activar/desactivar
-    La receta (GET /apu/{id} y sus líneas) está en detalle_apu.py.
+    La asignación de recursos (GET /apu/{id} y sus líneas) está en detalle_apu.py.
     Cada ruta funciona en dos modos:
       - HTMX (el modal): responde un fragmento y usa cabeceras HX-* para
         decir dónde insertarlo y cuándo cerrar el modal.
@@ -89,7 +89,7 @@ def _buscar(session: Session, apu_id: int) -> APU | None:
 
 
 def _resumen(todos: list[APU], recursos: dict[int, int]) -> dict:
-    """Tarjetas: registrados, activos, sin receta y actualizados en 30 días."""
+    """Tarjetas: registrados, activos, sin recursos asignados y actualizados en 30 días."""
     ahora = datetime.now(timezone.utc)
     actualizados = 0
     for apu in todos:
@@ -102,11 +102,11 @@ def _resumen(todos: list[APU], recursos: dict[int, int]) -> dict:
 
     return {
         "registrados": len(todos),
-        "registrados_detalle": "APU (recetas) en el catálogo",
+        "registrados_detalle": "APU (asignación de recursos) en el catálogo",
         "activos": sum(1 for apu in todos if apu.is_active),
         "activos_detalle": "Disponibles para presupuestar",
-        "sin_receta": sum(1 for apu in todos if not recursos.get(apu.id)),
-        "sin_receta_detalle": "APU sin recursos (costo $ 0)",
+        "sin_asignacion": sum(1 for apu in todos if not recursos.get(apu.id)),
+        "sin_asignacion_detalle": "APU sin recursos (costo $ 0)",
         "actualizados": actualizados,
         "actualizados_detalle": "Actualizados en los últimos 30 días",
     }
@@ -220,7 +220,7 @@ def _renderLista(
     filtros = {k: v for k, v in {"q": q, "categoria": categoria, "estado": estado}.items() if v}
     base_url = LISTA_URL + "?" + (urlencode(filtros) + "&" if filtros else "")
 
-    # Costo (receta) y cantidad de recursos de cada APU, en 2 consultas
+    # Costo (asignación de recursos) y cantidad de recursos de cada APU, en 2 consultas
     costos = costosApus(session)
     recursos = dict(session.exec(
         select(DetalleAPU.id_apu, func.count()).group_by(DetalleAPU.id_apu)
@@ -292,7 +292,7 @@ def crear(
     description: str = Form(""),
     session: Session = Depends(getSession),
 ):
-    """POST /apu: valida, asigna el siguiente código APU-NNNN y abre la receta.
+    """POST /apu: valida, asigna el siguiente código APU-NNNN y abre la asignación de recursos.
 
     El código no se recibe: aunque el formulario enviara un campo `code`, se
     ignora. Si dos personas crean un APU a la vez y calculan el mismo número,
@@ -323,10 +323,10 @@ def crear(
             "No se pudo asignar un código al APU. Vuelve a intentarlo.", estado_error,
         )
 
-    flash(request, f"APU {nuevo.code} creado. Agrega los recursos de su receta.", "success")
+    flash(request, f"APU {nuevo.code} creado. Agrega los recursos de su asignación de recursos.", "success")
     destino = f"/apu/{nuevo.id}"
     if _esHtmx(request):
-        # HTMX navega a la receta del APU recién creado
+        # HTMX navega a la asignación de recursos del APU recién creado
         return redirigirHtmx(destino)
     return RedirectResponse(destino, status_code=303)
 
@@ -432,7 +432,7 @@ def actualizar(
 
     flash(request, "APU actualizado correctamente.", "success")
 
-    # Si se editó desde la receta, se vuelve a la receta
+    # Si se editó desde la asignación de recursos, se vuelve a la asignación de recursos
     volver = request.headers.get("HX-Current-URL", "")
     if _esHtmx(request) and volver.split("?")[0].rstrip("/").endswith(f"/apu/{apu.id}"):
         return redirigirHtmx(f"/apu/{apu.id}")

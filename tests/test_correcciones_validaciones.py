@@ -202,7 +202,7 @@ def test_apu_editado_aparece_resaltado_y_en_su_pagina(logged_in_client, session)
     assert 'aria-current="page">2<' in respuesta.text       # está en la página 2
 
 
-def test_apu_creado_abre_su_receta(logged_in_client, session):
+def test_apu_creado_abre_su_asignacion(logged_in_client, session):
     respuesta = logged_in_client.post("/apu", data=datosApu(code="ZZ-NUEVO"), headers=HTMX)
     apu = session.exec(select(APU)).one()
     assert respuesta.headers["HX-Redirect"] == f"/apu/{apu.id}"
@@ -370,7 +370,7 @@ def test_las_seeds_cumplen_las_validaciones():
     nombres = {m.name for m in SEED_MATERIALES}
     for a in SEED_APUS:
         APUValidacion(code=a.code, name=a.name, unit=a.unit, category=a.category)
-        assert a.receta and all(nombre in nombres and cantidad > 0 for nombre, cantidad in a.receta)
+        assert a.asignacion and all(nombre in nombres and cantidad > 0 for nombre, cantidad in a.asignacion)
     for p in SEED_PRESUPUESTOS:
         validarNombreCliente(p.client_name)
         PresupuestoValidacion(estimate_income=p.estimate_income, start_date=p.start_date,
