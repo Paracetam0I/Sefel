@@ -49,6 +49,7 @@ def getFlashedMessages(context, with_categories: bool = False):
 import json
 
 from starlette.middleware.base import BaseHTTPMiddleware
+from starlette.responses import Response
 
 EVENTO_NOTIFICAR = "notificar"
 
@@ -73,6 +74,16 @@ def agregarEvento(respuesta, evento: str, detalle) -> None:
     respuesta.headers["HX-Trigger"] = json.dumps(eventos, ensure_ascii=True)
 
 
+def redirigirHtmx(destino: str) -> Response:
+    """Respuesta HTMX que hace navegar al navegador a `destino` (página completa).
+
+    No se usa un 303: el XHR de HTMX sigue la redirección por su cuenta y la
+    cabecera HX-Redirect se perdería. 200 + HX-Redirect = HTMX hace
+    window.location = destino.
+    """
+    return Response(status_code=200, headers={"HX-Redirect": destino})
+
+
 class NotificacionesHtmx(BaseHTTPMiddleware):
     """Debe registrarse DENTRO de SessionMiddleware (antes en el código), para que
     al vaciar la cola la sesión todavía no se haya escrito en la cookie.
@@ -84,6 +95,10 @@ class NotificacionesHtmx(BaseHTTPMiddleware):
     async def dispatch(self, request, call_next):
         respuesta = await call_next(request)
         if request.headers.get("HX-Request") != "true" or "session" not in request.scope:
+            return respuesta
+        # HX-Redirect: el navegador carga otra página completa, que pinta los
+        # avisos con el parcial de flash. Se dejan en la sesión para ella.
+        if "HX-Redirect" in respuesta.headers:
             return respuesta
         mensajes = request.session.pop("_flashes", None)
         if mensajes:

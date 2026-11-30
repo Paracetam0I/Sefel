@@ -1,7 +1,8 @@
 {#
     Cada enlace recibe el contenido interno del <svg> (icono) vía {% call %}.
     El enlace activo se marca con aria-current="page"; el estilo vive en input.css (.nav-link).
-    Orden: Dashboard, APU, Presupuestos y, al final, Usuarios (/admin/users).
+    Orden: Dashboard, Base de Datos, APU, Presupuestos, Seguimiento y, al final,
+    Usuarios (/admin/users).
     Cada enlace se muestra solo a los roles que pueden entrar (ver app/core/permisos.py);
     el backend igual responde 403 si se entra por URL.
 #}
@@ -31,6 +32,13 @@
             {% endcall %}
 
 
+            {% if puede(usuario, "base_datos") %}
+            {% call nav_item("/base-datos", "Base de Datos", ruta) %}
+                <ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5V19A9 3 0 0 0 21 19V5"/><path d="M3 12A9 3 0 0 0 21 12"/>
+            {% endcall %}
+            {% endif %}
+
+
             {% if puede(usuario, "apu") %}
             {% call nav_item("/apu", "APU", ruta) %}
                 <path d="M13 13.74a2 2 0 0 1-2 0L2.5 8.87a1 1 0 0 1 0-1.74L11 2.26a2 2 0 0 1 2 0l8.5 4.87a1 1 0 0 1 0 1.74z"/><path d="m20 14.285 1.5.845a1 1 0 0 1 0 1.74L13 21.74a2 2 0 0 1-2 0l-8.5-4.87a1 1 0 0 1 0-1.74l1.5-.845"/>
@@ -41,6 +49,11 @@
             {% if puede(usuario, "presupuestos") %}
             {% call nav_item("/presupuestos", "Presupuestos", ruta) %}
                 <rect width="16" height="20" x="4" y="2" rx="2"/><line x1="8" x2="16" y1="6" y2="6"/><line x1="16" x2="16" y1="14" y2="18"/><path d="M16 10h.01"/><path d="M12 10h.01"/><path d="M8 10h.01"/><path d="M12 14h.01"/><path d="M8 14h.01"/><path d="M12 18h.01"/><path d="M8 18h.01"/>
+            {% endcall %}
+            {% endif %}
+            {% if puede(usuario, "seguimiento") %}
+            {% call nav_item("/seguimiento", "Seguimiento", ruta) %}
+                <path d="M3 3v16a2 2 0 0 0 2 2h16"/><path d="m19 9-5 5-4-4-3 3"/>
             {% endcall %}
             {% endif %}
             {% if puede(usuario, "usuarios") %}

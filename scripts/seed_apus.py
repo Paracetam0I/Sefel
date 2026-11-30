@@ -1,7 +1,11 @@
 """
-Seed del catálogo de APU (análisis de precios unitarios) de ejemplo.
+Seed del catálogo de APU (recetas) de ejemplo.
 
-Es idempotente: si un APU con el mismo código ya existe, no se toca.
+Cada APU se crea con su RECETA: qué recursos de la Base de Datos lleva y
+cuánto de cada uno por unidad. Siembra primero la Base de Datos
+(scripts.seed_materiales) si falta.
+
+Es idempotente: si un APU con el mismo código ya existe, no se toca (ni su receta).
 
 Uso:
     python -m scripts.seed_apus
@@ -9,13 +13,15 @@ Uso:
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from sqlalchemy import inspect
 from sqlmodel import Session, SQLModel, select
 
 from app.core.db import engine
 from app.models.apu import APU
+from app.models.detalle_apu import DetalleAPU
+from app.models.material import Material
 
 
 @dataclass(frozen=True)
@@ -24,40 +30,61 @@ class ApuSeed:
     name: str
     unit: str
     category: str
-    unit_cost: int          # costo cotizado (CLP)
-    real_unit_cost: int     # costo real (CLP)
+    # (nombre del recurso en SEED_MATERIALES, cantidad por unidad del APU)
+    receta: list[tuple[str, float]] = field(default_factory=list)
     description: str = ""
     is_active: bool = True
 
 
 SEED_APUS: list[ApuSeed] = [
     # Obras preliminares
-    ApuSeed("OP-001", "Instalación de faena", "GL", "Obras preliminares", 850_000, 887_250,
+    ApuSeed("OP-001", "Instalación de faena", "GL", "Obras preliminares",
+            [("Instalación de faena subcontrato", 1), ("Jornal", 40), ("Herramientas menores", 1)],
             "Bodega, servicios higiénicos y cierre provisorio."),
-    ApuSeed("OP-002", "Trazado y niveles", "m2", "Obras preliminares", 1_200, 1_250),
-    ApuSeed("OP-003", "Retiro de escombros", "m3", "Obras preliminares", 18_500, 19_800,
+    ApuSeed("OP-002", "Trazado y niveles", "m2", "Obras preliminares",
+            [("Topógrafo", 0.002), ("Jornal", 0.05), ("Pino dimensionado 2x4", 0.2)]),
+    ApuSeed("OP-003", "Retiro de escombros", "m3", "Obras preliminares",
+            [("Jornal", 1.5), ("Camión tolva 10 m3", 0.1), ("Botadero autorizado", 1)],
             "Carguío y transporte a botadero autorizado."),
     # Movimiento de tierra
-    ApuSeed("MT-001", "Excavación manual", "m3", "Movimiento de tierra", 14_500, 15_200),
-    ApuSeed("MT-002", "Relleno compactado", "m3", "Movimiento de tierra", 16_800, 16_100),
+    ApuSeed("MT-001", "Excavación manual", "m3", "Movimiento de tierra",
+            [("Jornal", 2.5), ("Herramientas menores", 0.5)]),
+    ApuSeed("MT-002", "Relleno compactado", "m3", "Movimiento de tierra",
+            [("Gravilla", 1.1), ("Jornal", 1.5), ("Placa compactadora", 0.1)]),
     # Obra gruesa
-    ApuSeed("OG-001", "Hormigón H25", "m3", "Obra gruesa", 95_000, 98_500),
-    ApuSeed("OG-002", "Radier G-20 espesor 10 cm", "m2", "Obra gruesa", 45_000, 49_620),
-    ApuSeed("OG-003", "Acero A630-420H", "kg", "Obra gruesa", 1_450, 1_520),
-    ApuSeed("OG-004", "Moldaje de madera", "m2", "Obra gruesa", 12_500, 12_900),
+    ApuSeed("OG-001", "Hormigón H25", "m3", "Obra gruesa",
+            [("Hormigón premezclado H25", 1.05), ("Maestro albañil", 1), ("Jornal", 3)]),
+    ApuSeed("OG-002", "Radier G-20 espesor 10 cm", "m2", "Obra gruesa",
+            [("Hormigón premezclado H25", 0.105), ("Polietileno 0,2 mm", 1.1),
+             ("Maestro albañil", 0.25), ("Jornal", 0.5)]),
+    ApuSeed("OG-003", "Acero A630-420H", "kg", "Obra gruesa",
+            [("Acero A630-420H", 1.05), ("Alambre negro N 18", 0.02), ("Enfierrador", 0.04)]),
+    ApuSeed("OG-004", "Moldaje de madera", "m2", "Obra gruesa",
+            [("Placa terciada moldaje 18 mm", 0.15), ("Pino dimensionado 2x4", 3),
+             ("Clavos corrientes 4", 0.15), ("Carpintero", 0.8)]),
     # Pavimentos
-    ApuSeed("PV-001", "Hormigón estampado", "m2", "Pavimentos", 38_000, 39_900),
-    ApuSeed("PV-002", "Instalación solerilla tipo C", "ml", "Pavimentos", 21_000, 22_184),
+    ApuSeed("PV-001", "Hormigón estampado", "m2", "Pavimentos",
+            [("Hormigón premezclado H25", 0.1), ("Kit hormigón estampado", 1),
+             ("Maestro albañil", 0.5), ("Jornal", 0.5)]),
+    ApuSeed("PV-002", "Instalación solerilla tipo C", "ml", "Pavimentos",
+            [("Solerilla tipo C", 1), ("Cemento especial saco 25 kg", 0.05), ("Arena gruesa", 0.01),
+             ("Maestro albañil", 0.3), ("Jornal", 0.3)]),
     # Terminaciones
-    ApuSeed("TE-001", "Pintura látex interior", "m2", "Terminaciones", 4_500, 4_200),
-    ApuSeed("TE-002", "Cerámica de piso 45x45", "m2", "Terminaciones", 18_900, 19_500),
-    ApuSeed("TE-003", "Papel mural", "m2", "Terminaciones", 6_800, 6_800,
+    ApuSeed("TE-001", "Pintura látex interior", "m2", "Terminaciones",
+            [("Pintura látex interior", 0.03), ("Pintor", 0.25)]),
+    ApuSeed("TE-002", "Cerámica de piso 45x45", "m2", "Terminaciones",
+            [("Cerámica de piso 45x45", 1.05), ("Adhesivo cerámico saco 25 kg", 0.2), ("Ceramista", 0.5)]),
+    ApuSeed("TE-003", "Papel mural", "m2", "Terminaciones",
+            [("Papel mural rollo", 0.2), ("Pintor", 0.4)],
             "Fuera de uso: se mantiene como ejemplo de APU inactivo.", is_active=False),
     # Instalaciones
-    ApuSeed("IN-001", "Punto eléctrico", "un", "Instalaciones", 32_000, 33_500),
-    ApuSeed("IN-002", "Punto de agua potable", "un", "Instalaciones", 45_000, 44_000),
+    ApuSeed("IN-001", "Punto eléctrico", "un", "Instalaciones",
+            [("Cable THHN 2,5 mm", 15), ("Caja y accesorios eléctricos", 1), ("Electricista", 1.5)]),
+    ApuSeed("IN-002", "Punto de agua potable", "un", "Instalaciones",
+            [("Tubería PPR 20 mm", 6), ("Llave de paso 1-2", 1), ("Gasfíter", 2)]),
     # Obras finales
-    ApuSeed("OF-001", "Aseo y limpieza final", "GL", "Obras finales", 250_000, 250_000),
+    ApuSeed("OF-001", "Aseo y limpieza final", "GL", "Obras finales",
+            [("Aseo final subcontrato", 1), ("Jornal", 16)]),
 ]
 
 
@@ -72,25 +99,34 @@ def verificarTablas() -> bool:
 
 
 def sembrarApus(session: Session) -> int:
-    """Crea los APU que falten. Devuelve cuántos creó (sin commit)."""
+    """Crea la Base de Datos (si falta) y los APU que falten con su receta.
+
+    Devuelve cuántos APU creó (sin commit).
+    """
+    from scripts.seed_materiales import sembrarMateriales
+
+    sembrarMateriales(session)
+    recursos = {m.name: m for m in session.exec(select(Material)).all()}
     existentes = set(session.exec(select(APU.code)).all())
     creados = 0
     for data in SEED_APUS:
         if data.code in existentes:
             print(f"  = ya existía {data.code}")
             continue
-        session.add(APU(
+        apu = APU(
             code=data.code,
             name=data.name,
             unit=data.unit,
             category=data.category,
-            unit_cost=data.unit_cost,
-            real_unit_cost=data.real_unit_cost,
             description=data.description or None,
             is_active=data.is_active,
-        ))
+        )
+        session.add(apu)
+        session.flush()   # asigna apu.id
+        for nombre, cantidad in data.receta:
+            session.add(DetalleAPU(id_apu=apu.id, id_material=recursos[nombre].id, cantidad=cantidad))
         creados += 1
-        print(f"  + creado  {data.code:<7} {data.name}")
+        print(f"  + creado  {data.code:<7} {data.name} ({len(data.receta)} recursos)")
     session.flush()
     return creados
 
@@ -101,7 +137,7 @@ def run() -> int:
             "La base de datos no tiene las tablas. Ejecuta primero: "
             "python -m scripts.iniciar --solo-verificar"
         )
-    print("Sembrando APU...")
+    print("Sembrando APU (recetas)...")
     with Session(engine) as session:
         creados = sembrarApus(session)
         session.commit()

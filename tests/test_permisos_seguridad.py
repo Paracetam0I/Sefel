@@ -70,19 +70,19 @@ def test_proyectos_ya_no_existe(client, session):
 PERMITIDO, PROHIBIDO = 200, 403
 
 MATRIZ_LECTURA = {
-    #                   /admin/users  /apu       /presupuestos /dashboard
-    UserRole.ADMIN:     (PERMITIDO,   PERMITIDO, PERMITIDO,    PERMITIDO),
-    UserRole.MATERIALS: (PROHIBIDO,   PERMITIDO, PROHIBIDO,    PERMITIDO),
-    UserRole.BUDGETS:   (PROHIBIDO,   PROHIBIDO, PERMITIDO,    PERMITIDO),
-    UserRole.BOTH:      (PROHIBIDO,   PERMITIDO, PERMITIDO,    PERMITIDO),
-    UserRole.VIEWER:    (PROHIBIDO,   PROHIBIDO, PERMITIDO,    PERMITIDO),
+    #                   /admin/users  /apu       /presupuestos /dashboard /base-datos /seguimiento
+    UserRole.ADMIN:     (PERMITIDO,   PERMITIDO, PERMITIDO,    PERMITIDO, PERMITIDO,  PERMITIDO),
+    UserRole.MATERIALS: (PROHIBIDO,   PERMITIDO, PROHIBIDO,    PERMITIDO, PERMITIDO,  PROHIBIDO),
+    UserRole.BUDGETS:   (PROHIBIDO,   PROHIBIDO, PERMITIDO,    PERMITIDO, PROHIBIDO,  PERMITIDO),
+    UserRole.BOTH:      (PROHIBIDO,   PERMITIDO, PERMITIDO,    PERMITIDO, PERMITIDO,  PERMITIDO),
+    UserRole.VIEWER:    (PROHIBIDO,   PROHIBIDO, PERMITIDO,    PERMITIDO, PROHIBIDO,  PERMITIDO),
 }
 
 
 @pytest.mark.parametrize("rol", list(MATRIZ_LECTURA))
 def test_matriz_de_acceso_por_modulo(client, session, rol):
     loginComo(client, session, rol)
-    rutas = ("/admin/users", "/apu", "/presupuestos", "/dashboard")
+    rutas = ("/admin/users", "/apu", "/presupuestos", "/dashboard", "/base-datos", "/seguimiento")
     obtenido = tuple(client.get(r).status_code for r in rutas)
     assert obtenido == MATRIZ_LECTURA[rol]
 
@@ -124,29 +124,30 @@ def test_viewer_solo_lectura_en_presupuestos(client, session, presupuesto):
 
     # No puede crear, editar, cambiar estado ni tocar ítems (backend)
     datos = {
-        "code": "PRE-X", "client_name": "C", "estimate_income": "1",
-        "description": "d", "status": "DRAFT",
+        "client_name": "C", "estimate_income": "1",
+        "start_date": "2026-11-01", "end_date": "2026-12-31", "description": "d",
     }
     assert client.get("/presupuestos/nuevo").status_code == 403
     assert client.post("/presupuestos", data=datos).status_code == 403
     assert client.get(f"/presupuestos/{pid}/editar").status_code == 403
     assert client.post(f"/presupuestos/{pid}", data=datos).status_code == 403
-    assert client.post(f"/presupuestos/{pid}/estado", data={"nuevo_estado": "ACTIVE"}).status_code == 403
+    assert client.post(f"/presupuestos/{pid}/estado", data={"nuevo_estado": "APPROVED"}).status_code == 403
+    assert client.post(f"/presupuestos/{pid}/eliminar").status_code == 403
     assert client.post(f"/presupuestos/{pid}/porcentajes", data={}).status_code == 403
+    assert client.get(f"/presupuestos/{pid}/items").status_code == 403
     assert client.get(f"/presupuestos/{pid}/items/nuevo").status_code == 403
 
     session.refresh(presupuesto)
     assert presupuesto.status.value == "DRAFT"
-    assert session.exec(select(Presupuesto).where(Presupuesto.code == "PRE-X")).first() is None
+    assert len(session.exec(select(Presupuesto)).all()) == 1
 
 
 def test_budgets_edita_presupuestos_de_otros(client, session, presupuesto):
     loginComo(client, session, UserRole.BUDGETS)   # no es quien lo creó
     respuesta = client.post(
         f"/presupuestos/{presupuesto.id_presupuesto}",
-        data={"code": "PRE-001", "client_name": "Cliente Editado", "estimate_income": "5",
-              "start_date": "2026-11-01", "end_date": "2026-12-31",
-              "description": "Obra", "status": "ACTIVE"},
+        data={"client_name": "Cliente Editado", "id_cliente": "", "estimate_income": "5",
+              "start_date": "2026-11-01", "end_date": "2026-12-31"},
         follow_redirects=False,
     )
     assert respuesta.status_code == 303
@@ -155,22 +156,25 @@ def test_budgets_edita_presupuestos_de_otros(client, session, presupuesto):
 
 
 def test_codigo_de_presupuesto_unico_en_todo_el_sistema(client, session, presupuesto):
-    loginComo(client, session, UserRole.BUDGETS)
-    respuesta = client.post(
-        "/presupuestos",
-        data={"code": "pre-001", "client_name": "Otro", "estimate_income": "1",
-              "start_date": "2026-11-01", "end_date": "2026-12-31",
-              "description": "d", "status": "DRAFT"},
-        headers={"HX-Request": "true"},   # el formulario real se envía por HTMX
-    )
-    assert "Ya existe un presupuesto con ese código" in respuesta.text
+    """El código lo asigna el sistema; el índice único de la BD impide repetirlo."""
+    from sqlalchemy.exc import IntegrityError
+
+    session.add(Presupuesto(
+        id_usuario=presupuesto.id_usuario, code="pre-001", client_name="Otro", estimate_income=1,
+        start_date=datetime(2026, 11, 1), end_date=datetime(2026, 12, 31), description="d",
+    ))
+    with pytest.raises(IntegrityError):
+        session.commit()
+    session.rollback()
 
 
 def test_sidebar_muestra_solo_modulos_permitidos(client, session):
     loginComo(client, session, UserRole.VIEWER)
     html = client.get("/dashboard").text
     assert 'href="/presupuestos"' in html
+    assert 'href="/seguimiento"' in html
     assert 'href="/apu"' not in html
+    assert 'href="/base-datos"' not in html
     assert 'href="/admin/users"' not in html
 
 
@@ -179,7 +183,7 @@ def test_sidebar_muestra_solo_modulos_permitidos(client, session):
 
 def test_dashboard_admin_ve_datos_reales_de_todos_los_modulos(client, session, presupuesto):
     loginComo(client, session, UserRole.ADMIN)
-    session.add(APU(code="A-1", name="Excavación manual", unit="m3", unit_cost=1000, real_unit_cost=1100))
+    session.add(APU(code="A-1", name="Excavación manual", unit="m3"))
     session.commit()
 
     html = client.get("/dashboard").text

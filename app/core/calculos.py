@@ -1,33 +1,47 @@
-"""Cálculos de presupuestación: subtotales de ítems, totales y porcentajes.
+"""Cálculos: costo de los APU (recetas), ítems, totales, porcentajes y saldo.
 
 EN SIMPLE
-    Es la "calculadora" del presupuesto:
-      1. Cada ítem: cantidad x precio unitario = subtotal.
-      2. El presupuesto suma los subtotales de todos sus ítems.
-      3. Sobre esa suma se agregan gastos generales y utilidad (costo neto).
-      4. Sobre el neto se agrega el IVA -> total final.
-    Ejemplo: base 1.000.000, GG 10 %, utilidad 15 %, IVA 19 %
+    Es la "calculadora" del sistema:
+      1. Costo de un APU = suma de (cantidad x costo unitario) de cada recurso
+         de su receta. Ej.: 0,10 m3 hormigón a $95.000 + 0,8 h jornal a
+         $6.250 -> $ 9.500 + $ 5.000 = $ 14.500 por m2.
+      2. Cada ítem del presupuesto: cantidad x valor del APU = subtotal.
+      3. El presupuesto suma los subtotales -> costo directo.
+      4. Sobre el costo directo se agregan gastos generales (costo indirecto)
+         y utilidad -> neto; sobre el neto, el IVA -> total.
+      5. Seguimiento: saldo = valor del APU - valor real gastado.
+    Ejemplo: costo directo 1.000.000, GG 10 %, utilidad 15 %, IVA 19 %
       -> neto 1.250.000 -> IVA 237.500 -> total 1.487.500.
 
 TÉCNICO
-Fórmulas (formato de la cotización; montos CLP enteros, redondeados al peso):
-    base (costo directo)   = costo_directo fijo (si > 0) o total_real
+Montos CLP enteros, redondeados al peso (0,5 sube). Aritmética con Decimal.
+    costo_apu              = round(sum(cantidad * material.unit_cost))
+    subtotal (ítem)        = round(cantidad * estimated_unit_cost)
+    base (costo directo)   = total_cotizado = sum(subtotales)
     monto_gastos_generales = base * pct_gastos_generales / 100
     monto_utilidad         = base * pct_utilidad / 100
     monto_costo_neto       = base + gastos generales + utilidad
     neto                   = costo_neto fijo (si > 0) o monto_costo_neto
     monto_iva              = neto * pct_iva / 100
     monto_total            = neto + IVA
+    saldo                  = subtotal - real_subtotal
+
+Congelamiento de precios (RN-06): mientras el presupuesto está "En
+elaboración" (DRAFT), recalcularPresupuesto() vuelve a leer el costo de cada
+receta; en cualquier otro estado usa el valor guardado en el ítem.
 """
 from collections import defaultdict
 from datetime import datetime, timezone
 from decimal import ROUND_HALF_UP, Decimal
+from typing import Iterable
 
 from sqlmodel import Session, select
 
 from app.models.apu import APU
+from app.models.detalle_apu import DetalleAPU
 from app.models.detalle_presupuesto import DetallePresupuesto
-from app.models.presupuesto import Presupuesto
+from app.models.material import ETIQUETAS_CATEGORIA, CategoriaRecurso, Material
+from app.models.presupuesto import Presupuesto, StatusPresupuestos
 
 SIN_CATEGORIA = "Sin categoría"
 
@@ -40,35 +54,133 @@ def _redondear(valor: Decimal) -> int:
     return int(valor.quantize(Decimal("1"), rounding=ROUND_HALF_UP))
 
 
+def _decimal(valor: int | float | Decimal) -> Decimal:
+    # str() evita arrastrar el error binario del float (0.1 -> 0.1000000000000000055...)
+    return valor if isinstance(valor, Decimal) else Decimal(str(valor))
+
+
 def _porcentaje(monto: int | Decimal, pct: float) -> Decimal:
     """monto * pct / 100 con Decimal (aritmética exacta, sin errores de float)."""
-    # str() evita arrastrar el error binario del float (19.9 -> 19.899999...)
-    return Decimal(monto) * Decimal(str(pct)) / Decimal(100)
+    return _decimal(monto) * _decimal(pct) / Decimal(100)
 
+
+def costoLinea(cantidad: float, costo_unitario: int) -> Decimal:
+    """Costo (sin redondear) de una línea: cantidad x costo unitario."""
+    return _decimal(cantidad) * _decimal(costo_unitario)
+
+
+def calcularSaldo(valor_apu: int, valor_real: int) -> int:
+    """Saldo del seguimiento: positivo = sobra; negativo = sobrecosto."""
+    return valor_apu - valor_real
+
+
+# Costo de los APU (recetas)
+# ==========================================
+
+def costosApus(session: Session, ids_apu: Iterable[int] | None = None) -> dict[int, int]:
+    """Costo unitario de varios APU en una sola consulta: {id_apu: costo}.
+
+    Los APU sin receta no aparecen en el dict (su costo es 0: usar .get(id, 0)).
+    Se suma con Decimal y se redondea una sola vez al final, para que el
+    costo del APU coincida con el total de su receta en pantalla.
+    """
+    consulta = (
+        select(DetalleAPU.id_apu, DetalleAPU.cantidad, Material.unit_cost)
+        .join(Material, Material.id == DetalleAPU.id_material)
+    )
+    if ids_apu is not None:
+        ids = list(set(ids_apu))
+        if not ids:
+            return {}
+        consulta = consulta.where(DetalleAPU.id_apu.in_(ids))
+
+    sumas: dict[int, Decimal] = defaultdict(Decimal)
+    for id_apu, cantidad, costo_unitario in session.exec(consulta).all():
+        sumas[id_apu] += costoLinea(cantidad, costo_unitario)
+    return {id_apu: _redondear(total) for id_apu, total in sumas.items()}
+
+
+def costoApu(session: Session, apu: APU | int) -> int:
+    """Costo unitario de un APU = suma de su receta."""
+    apu_id = apu if isinstance(apu, int) else apu.id
+    return costosApus(session, [apu_id]).get(apu_id, 0)
+
+
+def recetaApu(session: Session, apu: APU) -> dict:
+    """Todo lo que muestra la vista de receta de un APU.
+
+    Devuelve:
+      lineas:        [{"detalle", "material", "costo"}] ordenadas por categoría y nombre
+      total:         costo unitario del APU
+      por_categoria: [{"categoria", "etiqueta", "monto", "porcentaje"}]
+                     (cuánto aporta materiales, mano de obra, equipos...)
+    """
+    filas = session.exec(
+        select(DetalleAPU, Material)
+        .join(Material, Material.id == DetalleAPU.id_material)
+        .where(DetalleAPU.id_apu == apu.id)
+        .order_by(Material.category, Material.name)
+    ).all()
+
+    lineas = []
+    total_exacto = Decimal(0)
+    por_categoria: dict[str, Decimal] = defaultdict(Decimal)
+    for detalle, material in filas:
+        exacto = costoLinea(detalle.cantidad, material.unit_cost)
+        total_exacto += exacto
+        por_categoria[getattr(material.category, "value", material.category)] += exacto
+        lineas.append({"detalle": detalle, "material": material, "costo": _redondear(exacto)})
+
+    total = _redondear(total_exacto)
+    desglose = []
+    for categoria in CategoriaRecurso:
+        monto = por_categoria.get(categoria.value)
+        if monto is None:
+            continue
+        desglose.append({
+            "categoria": categoria.value,
+            "etiqueta": ETIQUETAS_CATEGORIA[categoria.value],
+            "monto": _redondear(monto),
+            "porcentaje": float(monto / total_exacto * 100) if total_exacto else 0.0,
+        })
+
+    return {"lineas": lineas, "total": total, "por_categoria": desglose}
+
+
+def apusQueUsanMateriales(session: Session, ids_material: Iterable[int]) -> set[int]:
+    """Ids de los APU cuya receta incluye alguno de esos recursos."""
+    ids = list(set(ids_material))
+    if not ids:
+        return set()
+    return set(session.exec(
+        select(DetalleAPU.id_apu).where(DetalleAPU.id_material.in_(ids))
+    ).all())
+
+
+# Ítems y totales del presupuesto
+# ==========================================
 
 def calcularSubtotales(detalle: DetallePresupuesto) -> DetallePresupuesto:
-    """Calcula subtotal cotizado y real de una línea del presupuesto."""
-    detalle.subtotal = detalle.cantidad * detalle.estimated_unit_cost
-    detalle.real_subtotal = detalle.cantidad * detalle.real_unit_cost
+    """Subtotal (valor del APU) de una línea: cantidad x valor unitario."""
+    detalle.subtotal = _redondear(costoLinea(detalle.cantidad, detalle.estimated_unit_cost))
     return detalle
 
 
 def calcularMontos(
-    total_real: int,
+    total_cotizado: int,
     pct_gastos_generales: float,
     pct_iva: float,
     pct_utilidad: float,
-    costo_directo: int | None = None,
     costo_neto: int | None = None,
 ) -> dict:
-    """Aplica los porcentajes sobre la base y devuelve los montos derivados.
+    """Aplica los porcentajes sobre el costo directo y devuelve los montos derivados.
 
-    costo_directo y costo_neto son valores "fijados a mano" por el usuario:
-    si vienen (y son > 0) reemplazan al valor calculado. 0 o None = calcular.
+    costo_neto es un neto "fijado a mano" (precio acordado): si viene y es
+    > 0 reemplaza al neto calculado. 0 o None = calcular.
     Devuelve un dict con monto_gastos_generales, monto_utilidad,
     monto_costo_neto, monto_iva y monto_total.
     """
-    base = costo_directo if costo_directo else total_real
+    base = total_cotizado
 
     monto_gg = _redondear(_porcentaje(base, pct_gastos_generales))
     monto_utilidad = _redondear(_porcentaje(base, pct_utilidad))
@@ -87,9 +199,11 @@ def calcularMontos(
 
 
 def recalcularPresupuesto(session: Session, presupuesto: Presupuesto) -> Presupuesto:
-    """Recalcula totales y montos del presupuesto a partir de sus ítems.
+    """Recalcula ítems, totales y montos del presupuesto.
 
-    No hace commit: el llamador decide cuándo confirmar la transacción.
+    En elaboración (DRAFT) toma el costo vigente de cada receta; en los demás
+    estados respeta los valores congelados. No hace commit: el llamador
+    decide cuándo confirmar la transacción.
     """
     detalles = session.exec(
         select(DetallePresupuesto).where(
@@ -97,15 +211,23 @@ def recalcularPresupuesto(session: Session, presupuesto: Presupuesto) -> Presupu
         )
     ).all()
 
+    if presupuesto.status == StatusPresupuestos.DRAFT and detalles:
+        costos = costosApus(session, [d.id_apu for d in detalles])
+        for detalle in detalles:
+            nuevo = costos.get(detalle.id_apu, 0)
+            if detalle.estimated_unit_cost != nuevo:
+                detalle.estimated_unit_cost = nuevo
+            calcularSubtotales(detalle)
+            session.add(detalle)
+
     presupuesto.total_cotizado = sum(d.subtotal for d in detalles)
     presupuesto.total_real = sum(d.real_subtotal for d in detalles)
 
     montos = calcularMontos(
-        presupuesto.total_real,
+        presupuesto.total_cotizado,
         presupuesto.pct_gastos_generales,
         presupuesto.pct_iva,
         presupuesto.pct_utilidad,
-        presupuesto.costo_directo,
         presupuesto.costo_neto,
     )
     for campo, valor in montos.items():
@@ -116,12 +238,35 @@ def recalcularPresupuesto(session: Session, presupuesto: Presupuesto) -> Presupu
     return presupuesto
 
 
-def totalesPorCategoria(session: Session, presupuesto: Presupuesto) -> list[dict]:
-    """Suma cotizado y real de los ítems agrupados por la categoría del APU.
+def recalcularBorradoresConApus(session: Session, ids_apu: Iterable[int]) -> int:
+    """Tras cambiar un recurso o una receta: recalcula los presupuestos EN
+    ELABORACIÓN que usan esos APU (los aprobados no cambian: precios congelados).
 
-    Ej.: [{"categoria": "Hormigones", "cantidad_items": 3, "cotizado": ..., "real": ...}, ...]
-    Técnico: JOIN DetallePresupuesto-APU para obtener la categoría; defaultdict
-    crea el grupo en cero la primera vez que aparece una categoría.
+    Devuelve cuántos presupuestos se recalcularon. No hace commit.
+    """
+    ids = list(set(ids_apu))
+    if not ids:
+        return 0
+    session.flush()   # que las consultas de abajo vean los cambios pendientes
+    presupuestos = session.exec(
+        select(Presupuesto)
+        .where(Presupuesto.status == StatusPresupuestos.DRAFT)
+        .where(
+            Presupuesto.id_presupuesto.in_(
+                select(DetallePresupuesto.id_presupuesto)
+                .where(DetallePresupuesto.id_apu.in_(ids))
+            )
+        )
+    ).all()
+    for presupuesto in presupuestos:
+        recalcularPresupuesto(session, presupuesto)
+    return len(presupuestos)
+
+
+def totalesPorCategoria(session: Session, presupuesto: Presupuesto) -> list[dict]:
+    """Suma valor del APU y valor real de los ítems agrupados por categoría del APU.
+
+    Ej.: [{"categoria": "Obra gruesa", "cantidad_items": 3, "cotizado": ..., "real": ...}, ...]
     """
     filas = session.exec(
         select(DetallePresupuesto, APU.category)
@@ -139,6 +284,34 @@ def totalesPorCategoria(session: Session, presupuesto: Presupuesto) -> list[dict
         grupo["real"] += detalle.real_subtotal
 
     return [
-        {"categoria": nombre, **valores}
+        {"categoria": nombre, **valores, "saldo": valores["cotizado"] - valores["real"]}
         for nombre, valores in sorted(grupos.items())
+    ]
+
+
+def lineasSeguimiento(session: Session, presupuesto: Presupuesto) -> list[dict]:
+    """Ítems del presupuesto para el Control de Seguimiento.
+
+    Cada fila: {"detalle", "apu", "valor_apu", "valor_real", "saldo", "avance"}
+    avance = % del valor del APU ya gastado (None si el valor del APU es 0).
+    """
+    filas = session.exec(
+        select(DetallePresupuesto, APU)
+        .join(APU, APU.id == DetallePresupuesto.id_apu)
+        .where(DetallePresupuesto.id_presupuesto == presupuesto.id_presupuesto)
+        .order_by(DetallePresupuesto.id)
+    ).all()
+    return [
+        {
+            "detalle": detalle,
+            "apu": apu,
+            "valor_apu": detalle.subtotal,
+            "valor_real": detalle.real_subtotal,
+            "saldo": calcularSaldo(detalle.subtotal, detalle.real_subtotal),
+            "avance": (
+                round(detalle.real_subtotal / detalle.subtotal * 100, 1)
+                if detalle.subtotal else None
+            ),
+        }
+        for detalle, apu in filas
     ]

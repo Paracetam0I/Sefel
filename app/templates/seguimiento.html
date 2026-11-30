@@ -1,0 +1,21 @@
+{#
+    seguimiento.html — Control de Seguimiento (GET /seguimiento, routers/seguimiento.py).
+    EN SIMPLE: presupuestos aprobados, en ejecución y terminados, con lo presupuestado
+      (valor de los APU), lo gastado (valor real) y el saldo. Una pestaña por estado.
+    TÉCNICO: las pestañas y el buscador hacen hx-get="/seguimiento" y reemplazan
+      #contenido-seguimiento (partials/seguimiento/tabla.html).
+-#}
+{% extends "base.html" %}
+{% from "partials/ui.html" import encabezado %}
+
+{% block title %}Seguimiento{% endblock title %}
+
+{% block content %}
+{% call encabezado("Control de seguimiento", "Compara el valor de los APU de cada presupuesto con lo gastado realmente.") %}
+    <a href="/presupuestos" class="btn btn-outline">Ir a presupuestos</a>
+{% endcall %}
+
+<section class="card mt-8 overflow-hidden" id="contenido-seguimiento">
+    {% include "partials/seguimiento/tabla.html" %}
+</section>
+{% endblock content %}

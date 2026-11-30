@@ -6,8 +6,9 @@ EN SIMPLE
       1. Crea la aplicación.
       2. Instalan los "filtros" que pasa cada petición (middlewares): sesión,
          avisos HTMX y registro en el log.
-      3. Conectan las "secciones" (routers): dashboard, APU, presupuestos,
-         ítems y administración de usuarios.
+      3. Conectan las "secciones" (routers): dashboard, Base de Datos,
+         APU (y sus recetas), presupuestos, ítems, clientes, seguimiento y
+         administración de usuarios.
       4. Define el login y el logout.
 
 TÉCNICO
@@ -55,7 +56,9 @@ from app.core.bloqueo import (
 )
 from app.core.security import verifyPassword
 from app.core.db import getSession
-from app.core.routers import admin, apu, dashboard, items, presupuestos
+from app.core.routers import (
+    admin, apu, clientes, dashboard, detalle_apu, items, materiales, presupuestos, seguimiento,
+)
 from app.core.dependencies import requireRoles
 
 from app.models.user import User, UserRole
@@ -117,8 +120,13 @@ registerAuthHandlers(app, templates)
 # Cada router agrupa las rutas de un módulo (ver app/core/routers/)
 app.include_router(admin.router)
 app.include_router(presupuestos.router)
+# apu ANTES que detalle_apu: /apu/nuevo debe resolverse antes que /apu/{apu_id}
 app.include_router(apu.router)
+app.include_router(detalle_apu.router)
+app.include_router(materiales.router)
+app.include_router(clientes.router)
 app.include_router(items.router)
+app.include_router(seguimiento.router)
 app.include_router(dashboard.router)
 
 # Test de sesión 

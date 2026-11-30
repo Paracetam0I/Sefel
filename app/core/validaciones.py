@@ -34,9 +34,25 @@ AYUDA_TEXTO_PUNTUACION = (
     "Solo letras, números, espacios, guion (-), guion bajo (_), punto y coma."
 )
 
-# Periodo de los presupuestos
-FECHA_INICIO_MINIMA = date(2026, 1, 1)
-FECHA_TERMINO_MAXIMA = date(2500, 12, 31)
+# Periodo de los presupuestos: solo el año en curso o el siguiente.
+# Se calcula al momento (no es una constante) para que el 1 de enero el rango
+# avance solo, sin publicar una versión nueva.
+ANIOS_PERMITIDOS = 2   # año actual + el siguiente
+
+
+def _hoy() -> date:
+    """Fecha de hoy. Función aparte para poder fijarla en las pruebas (monkeypatch)."""
+    return date.today()
+
+
+def fechaMinima(hoy: date | None = None) -> date:
+    """01/01 del año en curso."""
+    return date((hoy or _hoy()).year, 1, 1)
+
+
+def fechaMaxima(hoy: date | None = None) -> date:
+    """31/12 del año siguiente."""
+    return date((hoy or _hoy()).year + ANIOS_PERMITIDOS - 1, 12, 31)
 
 
 class ErrorValidacion(ValueError):
@@ -79,34 +95,93 @@ def _comoFecha(valor: date | datetime) -> date:
     return valor.date() if isinstance(valor, datetime) else valor
 
 
-def validarFechaInicio(inicio: date | datetime | None) -> date | datetime:
-    """Obligatoria y no anterior a FECHA_INICIO_MINIMA (01/01/2026)."""
+def _fueraDeRango(valor: date | datetime, previa: date | datetime | None) -> bool:
+    """True si la fecha no está en el año actual ni en el siguiente.
+
+    `previa` es la fecha ya guardada (al editar): si no se cambió, se acepta
+    aunque sea de un año que ya pasó. Así un presupuesto de 2026 se puede seguir
+    editando en 2027 sin obligar a cambiar sus fechas.
+    """
+    if previa is not None and _comoFecha(valor) == _comoFecha(previa):
+        return False
+    return not (fechaMinima() <= _comoFecha(valor) <= fechaMaxima())
+
+
+def _mensajeRango(etiqueta: str) -> str:
+    minimo, maximo = fechaMinima(), fechaMaxima()
+    return (
+        f"{etiqueta} debe estar dentro de {minimo.year} o {maximo.year} "
+        f"(entre el {minimo.strftime('%d/%m/%Y')} y el {maximo.strftime('%d/%m/%Y')})."
+    )
+
+
+def validarFechaInicio(
+    inicio: date | datetime | None, previa: date | datetime | None = None
+) -> date | datetime:
+    """Obligatoria y dentro del año actual o el siguiente."""
     if inicio is None:
         raise ErrorValidacion("La fecha de inicio es obligatoria.")
-    if _comoFecha(inicio) < FECHA_INICIO_MINIMA:
-        raise ErrorValidacion(
-            "La fecha de inicio no puede ser anterior al "
-            f"{FECHA_INICIO_MINIMA.strftime('%d/%m/%Y')}."
-        )
+    if _fueraDeRango(inicio, previa):
+        raise ErrorValidacion(_mensajeRango("La fecha de inicio"))
     return inicio
 
 
 def validarFechaTermino(
-    termino: date | datetime | None, inicio: date | datetime | None
+    termino: date | datetime | None,
+    inicio: date | datetime | None,
+    previa: date | datetime | None = None,
 ) -> date | datetime:
-    """Obligatoria, no posterior a FECHA_TERMINO_MAXIMA y no antes del inicio."""
+    """Obligatoria, dentro del año actual o el siguiente y no antes del inicio."""
     if termino is None:
         raise ErrorValidacion("La fecha de término es obligatoria.")
-    if _comoFecha(termino) > FECHA_TERMINO_MAXIMA:
-        raise ErrorValidacion(
-            "La fecha de término no puede ser posterior al "
-            f"{FECHA_TERMINO_MAXIMA.strftime('%d/%m/%Y')}."
-        )
+    if _fueraDeRango(termino, previa):
+        raise ErrorValidacion(_mensajeRango("La fecha de término"))
     if inicio is not None and _comoFecha(termino) < _comoFecha(inicio):
         raise ErrorValidacion(
             "La fecha de término no puede ser anterior a la fecha de inicio."
         )
     return termino
+
+
+def convertirCantidad(valor: str | float | int | None, maximo: float = 1_000_000) -> float | None:
+    """Texto del formulario -> cantidad decimal > 0, o None si no es válida.
+
+    Acepta coma o punto decimal ("0,35" o "0.35") y hasta 4 decimales
+    (los rendimientos de los APU suelen llevar 2 a 4).
+    Ej.: "12,5" -> 12.5 · "0" -> None · "abc" -> None.
+    """
+    if valor is None:
+        return None
+    texto = str(valor).strip().replace(" ", "")
+    # "1.234,5" (miles con punto y coma decimal) -> "1234.5"
+    if "," in texto and "." in texto:
+        texto = texto.replace(".", "")
+    texto = texto.replace(",", ".")
+    try:
+        numero = float(texto)
+    except ValueError:
+        return None
+    if not (0 < numero <= maximo) or numero != numero:   # numero != numero: NaN
+        return None
+    numero = round(numero, 4)
+    return numero if numero > 0 else None   # 0,00001 redondea a 0
+
+
+def convertirMonto(valor: str | int | None) -> int | None:
+    """Texto del formulario -> monto entero en CLP >= 0, o None si no es válido.
+
+    Acepta separador de miles con punto ("1.250.000") y el signo $.
+    """
+    if valor is None:
+        return None
+    texto = str(valor).strip().replace("$", "").replace(" ", "").replace(".", "")
+    if not texto:
+        return None
+    try:
+        numero = int(texto)
+    except ValueError:
+        return None
+    return numero if numero >= 0 else None
 
 
 def mensajeDe(error: dict) -> str | None:
@@ -120,13 +195,33 @@ def mensajeDe(error: dict) -> str | None:
     return str(causa) if isinstance(causa, ErrorValidacion) else None
 
 
-# Para las plantillas: {{ REGLAS_HTML.texto.patron }}, {{ REGLAS_HTML.fecha_min }} ...
-REGLAS_HTML = {
+class _ReglasHtml(dict):
+    """Para las plantillas: {{ REGLAS_HTML.texto.patron }}, {{ REGLAS_HTML.fecha_min }} ...
+
+    Es un dict, pero fecha_min y fecha_max se calculan en cada lectura (el
+    rango de años avanza solo al cambiar de año).
+    """
+
+    def __getitem__(self, clave):
+        if clave == "fecha_min":
+            return fechaMinima().isoformat()
+        if clave == "fecha_max":
+            return fechaMaxima().isoformat()
+        return super().__getitem__(clave)
+
+    def get(self, clave, defecto=None):
+        try:
+            return self[clave]
+        except KeyError:
+            return defecto
+
+
+REGLAS_HTML = _ReglasHtml({
     "texto": {"patron": PATRON_HTML_TEXTO, "ayuda": AYUDA_TEXTO},
     "texto_puntuacion": {
         "patron": PATRON_HTML_TEXTO_PUNTUACION,
         "ayuda": AYUDA_TEXTO_PUNTUACION,
     },
-    "fecha_min": FECHA_INICIO_MINIMA.isoformat(),
-    "fecha_max": FECHA_TERMINO_MAXIMA.isoformat(),
-}
+    "fecha_min": None,   # se calcula al leer (ver __getitem__)
+    "fecha_max": None,
+})

@@ -3,9 +3,12 @@
 EN SIMPLE
     Es la "lista de quién puede entrar a cada sala":
       - Usuarios ............ solo ADMIN.
-      - APU (materiales) .... MATERIALS, BOTH, ADMIN.
+      - Base de Datos ....... MATERIALS, BOTH, ADMIN (recursos y precios).
+      - APU (recetas) ....... MATERIALS, BOTH, ADMIN.
       - Presupuestos (ver) .. BUDGETS, BOTH, ADMIN y VIEWER.
       - Presupuestos (editar) BUDGETS, BOTH, ADMIN (VIEWER no).
+      - Seguimiento (ver) ... igual que Presupuestos (ver).
+      - Seguimiento (editar)  igual que Presupuestos (editar): ingresar valores reales.
 
 TÉCNICO
     Fuente única de verdad: los routers la usan con requireRoles() (403 en backend,
@@ -22,6 +25,8 @@ from app.models.user import User, UserRole
 
 ROLES_USUARIOS = (UserRole.ADMIN,)
 ROLES_APU = (UserRole.MATERIALS, UserRole.BOTH, UserRole.ADMIN)
+# La Base de Datos de recursos la administran los mismos roles que los APU
+ROLES_BASE_DATOS = ROLES_APU
 # VIEWER: solo lectura y exportar
 ROLES_PRESUPUESTOS_LECTURA = (
     UserRole.BUDGETS, UserRole.BOTH, UserRole.ADMIN, UserRole.VIEWER,
@@ -32,8 +37,11 @@ ROLES_PRESUPUESTOS_EDICION = (UserRole.BUDGETS, UserRole.BOTH, UserRole.ADMIN)
 PERMISOS = {
     "usuarios": ROLES_USUARIOS,
     "apu": ROLES_APU,
+    "base_datos": ROLES_BASE_DATOS,
     "presupuestos": ROLES_PRESUPUESTOS_LECTURA,
     "presupuestos_edicion": ROLES_PRESUPUESTOS_EDICION,
+    "seguimiento": ROLES_PRESUPUESTOS_LECTURA,
+    "seguimiento_edicion": ROLES_PRESUPUESTOS_EDICION,
 }
 
 # Alias para las firmas de los endpoints

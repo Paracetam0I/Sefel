@@ -42,6 +42,7 @@ from reportlab.platypus import (
 from sqlmodel import Session, select
 
 from app.core.config import DATOS_EMPRESA, VALIDEZ_COTIZACION_DIAS
+from app.core.formato import formatearCantidad
 from app.models.apu import APU
 from app.models.detalle_presupuesto import DetallePresupuesto
 from app.models.presupuesto import Presupuesto
@@ -62,8 +63,9 @@ def datosCotizacion(
 ) -> dict:
     """Reúne todo lo que muestra la cotización.
 
-    Los ítems usan el costo real, que es la base sobre la que se calculan los
-    porcentajes; así la suma de la tabla coincide con el costo directo.
+    Los ítems usan el valor del APU (costo de su receta, congelado al aprobar),
+    que es la base de los porcentajes; así la suma de la tabla coincide con el
+    costo directo.
     """
     filas = session.exec(
         select(DetallePresupuesto, APU)
@@ -78,8 +80,8 @@ def datosCotizacion(
             "descripcion": apu.name.upper(),
             "unidad": detalle.unit.upper(),
             "cantidad": detalle.cantidad,
-            "valor_unitario": detalle.real_unit_cost,
-            "valor_total": detalle.real_subtotal,
+            "valor_unitario": detalle.estimated_unit_cost,
+            "valor_total": detalle.subtotal,
         }
         for numero, (detalle, apu) in enumerate(filas, start=1)
     ]
@@ -251,7 +253,7 @@ def _tablaItems(datos: dict) -> list:
             str(item["numero"]),
             Paragraph(f"<b>{escape(item['descripcion'])}</b>", ESTILO),
             item["unidad"],
-            _miles(item["cantidad"]),
+            formatearCantidad(item["cantidad"], 2),
             "$", _miles(item["valor_unitario"]),
             "$", _miles(item["valor_total"]),
         ])

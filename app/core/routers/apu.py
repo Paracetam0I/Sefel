@@ -1,20 +1,25 @@
 """
-apu.py — Catálogo de APU: listar, crear, editar y activar/desactivar.
+apu.py — Catálogo de APU (recetas): listar, crear, editar y activar/desactivar.
 
 EN SIMPLE
-    Es la pantalla del "catálogo de precios". Se ve una tabla de APU con
-    buscador y filtros, tarjetas de resumen arriba y un botón para crear uno
-    nuevo. Crear y editar se hace en una ventana emergente (modal) sin
-    recargar la página. Los APU no se borran: se desactivan.
+    Es la pantalla del catálogo de partidas. Cada APU es una RECETA: su costo
+    no se escribe, se calcula con los recursos de la Base de Datos que lleva
+    (ver detalle_apu.py, la pantalla de la receta).
+    - Crear: código (opcional, si se deja vacío se asigna APU-0001...),
+      nombre, unidad, categoría y descripción. Al guardar se abre la receta
+      para agregarle recursos.
+    - Editar: código y nombre quedan bloqueados.
+    - Los APU no se borran: se desactivan.
 
 TÉCNICO
     Rutas (todas exigen ROLES_APU, puesto en el router):
       GET  /apu                 -> lista (página completa o solo la tabla si es HTMX)
       GET  /apu/nuevo           -> formulario de creación
-      POST /apu                 -> crear
+      POST /apu                 -> crear (y redirige a la receta)
       GET  /apu/{id}/editar     -> formulario de edición
       POST /apu/{id}            -> guardar edición
       POST /apu/{id}/estado     -> activar/desactivar
+    La receta (GET /apu/{id} y sus líneas) está en detalle_apu.py.
     Cada ruta funciona en dos modos:
       - HTMX (el modal): responde un fragmento y usa cabeceras HX-* para
         decir dónde insertarlo y cuándo cerrar el modal.
@@ -27,16 +32,20 @@ from urllib.parse import urlencode
 
 from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import RedirectResponse
+from pydantic import ValidationError
 from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, select
-from pydantic import ValidationError
+
+from app.core.calculos import costosApus
+from app.core.codigos import conGuardadoReintentando, siguienteCodigoApu
 from app.core.db import getSession
 from app.core.dependencies import CurrentUser, requireRoles
-from app.core.flash import flash
+from app.core.flash import flash, redirigirHtmx
 from app.core.permisos import ROLES_APU
 from app.core.validaciones import mensajeDe
-from app.models.apu import APU, APUValidacion
+from app.models.apu import APU, APUEdicionValidacion, APUValidacion
+from app.models.detalle_apu import DetalleAPU
 from app.templates import templates
 
 
@@ -49,21 +58,29 @@ router = APIRouter(
 APUS_POR_PAGINA = 10
 LISTA_URL = "/apu"
 
+NOMBRES_CAMPOS = {
+    "code": ("El código", 50),
+    "name": ("El nombre", 150),
+    "unit": ("La unidad", 30),
+    "category": ("La categoría", 100),
+}
+
 
 # Utilidades
 # ==========================================
+
+def _esHtmx(request: Request) -> bool:
+    return request.headers.get("HX-Request") == "true"
+
 
 def _buscar(session: Session, apu_id: int) -> APU | None:
     """APU por id (clave primaria), o None si no existe."""
     return session.get(APU, apu_id)
 
 
-def _resumen(todos: list[APU]) -> dict:
-    """Números de las tarjetas superiores: registrados, activos, inactivos y
-    actualizados en los últimos 30 días (con su texto descriptivo)."""
+def _resumen(todos: list[APU], recursos: dict[int, int]) -> dict:
+    """Tarjetas: registrados, activos, sin receta y actualizados en 30 días."""
     ahora = datetime.now(timezone.utc)
-    activos = sum(1 for apu in todos if apu.is_active)
-
     actualizados = 0
     for apu in todos:
         fecha = apu.updated_at
@@ -75,162 +92,56 @@ def _resumen(todos: list[APU]) -> dict:
 
     return {
         "registrados": len(todos),
-        "registrados_detalle": "APU registrados en el catálogo",
-        "activos": activos,
-        "activos_detalle": "APU disponibles",
-        "inactivos": len(todos) - activos,
-        "inactivos_detalle": "APU desactivados",
+        "registrados_detalle": "APU (recetas) en el catálogo",
+        "activos": sum(1 for apu in todos if apu.is_active),
+        "activos_detalle": "Disponibles para presupuestar",
+        "sin_receta": sum(1 for apu in todos if not recursos.get(apu.id)),
+        "sin_receta_detalle": "APU sin recursos (costo $ 0)",
         "actualizados": actualizados,
         "actualizados_detalle": "Actualizados en los últimos 30 días",
     }
 
 
-def _filtrar(
-    todos: list[APU],
-    q: str,
-    categoria: str,
-    estado: str,
-) -> list[APU]:
-    """Filtra la lista por texto (código o nombre), categoría y estado.
-
-    casefold() es como lower() pero más completo para comparar sin
-    distinguir mayúsculas (p. ej. la "ß" alemana).
-    """
+def _filtrar(todos: list[APU], q: str, categoria: str, estado: str) -> list[APU]:
+    """Filtra la lista por texto (código o nombre), categoría y estado."""
     texto = q.strip().casefold()
     resultado = []
-
     for apu in todos:
         if texto and texto not in f"{apu.code} {apu.name}".casefold():
             continue
-
         if categoria and (apu.category or "") != categoria:
             continue
-
         if estado == "activo" and not apu.is_active:
             continue
-
         if estado == "inactivo" and apu.is_active:
             continue
-
         resultado.append(apu)
-
     return resultado
 
 
-def _datosFormulario(
-    code: str = "",
-    name: str = "",
-    unit: str = "",
-    category: str = "",
-    unit_cost: str | int = "",
-    description: str = "",
-    real_unit_cost: str | int = "",
-) -> dict:
-    """Empaqueta los campos del formulario en un dict (mismo orden en todo el módulo)."""
-    return {
-        "code": code,
-        "name": name,
-        "unit": unit,
-        "category": category,
-        "unit_cost": unit_cost,
-        "description": description,
-        "real_unit_cost": real_unit_cost,
-    }
+def _mensajeError(exc: ValidationError) -> str:
+    """Primer error de pydantic traducido a español (se muestra uno a la vez)."""
+    error = exc.errors()[0]
+    campo, tipo = error["loc"][0], error["type"]
+    if mensajeDe(error):
+        # Regla de app/core/validaciones.py: su mensaje ya es el definitivo
+        return mensajeDe(error)
+    if campo in NOMBRES_CAMPOS:
+        nombre, longitud = NOMBRES_CAMPOS[campo]
+        if tipo == "value_error":
+            concordancia = "obligatoria" if campo == "unit" else "obligatorio"
+            return f"{nombre} es {concordancia} y no puede estar vacío."
+        if tipo == "string_too_long":
+            return f"{nombre} no puede superar los {longitud} caracteres."
+        return f"Revisa el campo {nombre.lower()}."
+    return "Revisa los datos ingresados."
 
 
-
-def _validar(datos: dict) -> tuple[dict, str | None]:
-    """Valida los datos del formulario con APUValidacion.
-
-    Devuelve (datos, None) si todo está bien, o (datos_escritos, mensaje) con
-    el PRIMER error traducido a un mensaje en español.
-
-    En simple: pydantic revisa los datos y, si algo está mal, entrega un error
-    técnico como {"loc": ("unit_cost",), "type": "int_parsing"}. Aquí se
-    convierte eso en "El precio unitario debe ser un número entero."
-    """
-    datos_limpios = _datosFormulario(
-        str(datos.get("code", "")),
-        str(datos.get("name", "")),
-        str(datos.get("unit", "")),
-        str(datos.get("category", "")),
-        datos.get("unit_cost", ""),
-        str(datos.get("description", "")),
-        datos.get("real_unit_cost", ""),
-    )
-
-    # Si no se indica costo real, parte igual al cotizado
-    if str(datos_limpios["real_unit_cost"]).strip() == "":
-        datos_limpios["real_unit_cost"] = datos_limpios["unit_cost"]
-
-    try:
-        apu_validado = APUValidacion.model_validate(datos_limpios)
-
-
-    except ValidationError as exc:
-        error = exc.errors()[0]   # solo el primer error: se muestra uno a la vez
-        campo = error["loc"][0]   # qué campo falló
-        tipo = error["type"]      # por qué (int_parsing, string_too_long, value_error...)
-
-        nombres = {
-            "code": ("El código", 50),
-            "name": ("El nombre", 150),
-            "unit": ("La unidad", 30),
-            "category": ("La categoría", 100),
-        }
-
-        if mensajeDe(error):
-            # Regla de app/core/validaciones.py: su mensaje ya es el definitivo
-            mensaje = mensajeDe(error)
-
-        elif campo == "unit_cost":
-            if tipo == "int_parsing":
-                mensaje = "El precio unitario debe ser un número entero."
-            else:
-                mensaje = "El precio unitario no puede ser negativo."
-
-        elif campo == "real_unit_cost":
-            if tipo == "int_parsing":
-                mensaje = "El costo real debe ser un número entero."
-            else:
-                mensaje = "El costo real no puede ser negativo."
-
-        elif campo in nombres:
-            nombre, longitud = nombres[campo]
-
-            if tipo == "value_error":
-                concordancia = "obligatoria" if campo == "unit" else "obligatorio"
-                mensaje = f"{nombre} es {concordancia} y no puede estar vacío."
-            elif tipo == "string_too_long":
-                mensaje = f"{nombre} no puede superar los {longitud} caracteres."
-            else:
-                mensaje = f"Revisa el campo {nombre.lower()}."
-
-        else:
-            mensaje = "Revisa los datos ingresados."
-
-        return datos_limpios, mensaje
-
-    return apu_validado.model_dump(), None
-
-
-def _codigoExistente(
-    session: Session,
-    code: str,
-    excluir_id: int | None = None,
-) -> bool:
-    """True si ya hay un APU con ese código (sin distinguir mayúsculas).
-
-    excluir_id: al editar, se ignora el propio APU (si no, siempre "chocaría"
-    consigo mismo).
-    """
-    consulta = select(APU).where(
-        func.lower(APU.code) == code.casefold()
-    )
-
+def _codigoExistente(session: Session, code: str, excluir_id: int | None = None) -> bool:
+    """True si ya hay un APU con ese código (sin distinguir mayúsculas)."""
+    consulta = select(APU).where(func.lower(APU.code) == code.casefold())
     if excluir_id is not None:
         consulta = consulta.where(APU.id != excluir_id)
-
     return session.exec(consulta).first() is not None
 
 
@@ -241,36 +152,17 @@ def _renderFormulario(
     modo: str,
     error: str | None = None,
     status_code: int = 200,
-    es_htmx: bool = False,
 ):
-    """Formulario de APU: solo el fragmento (para el modal HTMX) o la página completa.
+    """Formulario de APU: fragmento (modal HTMX) o página completa.
 
     `apu` puede ser un objeto APU (editar) o un dict con lo escrito (tras un error).
     """
     return templates.TemplateResponse(
         request=request,
-        name=(
-    "partials/apu/formulario.html"
-    if es_htmx
-    else "apu/formulario.html"),
+        name="partials/apu/formulario.html" if _esHtmx(request) else "apu/formulario.html",
         status_code=status_code,
-        context={
-            "usuario": usuario,
-            "apu": apu,
-            "modo": modo,
-            "error": error,
-        },
+        context={"usuario": usuario, "apu": apu, "modo": modo, "error": error},
     )
-
-
-def _paginaDe(registros: list, registro_id: int | None, por_pagina: int) -> int | None:
-    """Página en la que queda un registro (para mostrar el recién creado/editado)."""
-    if registro_id is None:
-        return None
-    for posicion, registro in enumerate(registros):
-        if registro.id == registro_id:
-            return posicion // por_pagina + 1
-    return None
 
 
 def _renderLista(
@@ -282,14 +174,9 @@ def _renderLista(
     categoria: str = "",
     estado: str = "",
     pagina: int = 1,
-    es_htmx: bool = False,
     resaltar_id: int | None = None,
 ):
-    """Dibuja el listado (página completa, o solo la tabla si es HTMX).
-
-    resaltar_id: id del APU recién creado/editado; se salta a la página donde
-    quedó y la plantilla lo resalta.
-    """
+    """Dibuja el listado (página completa, o solo la tabla si es HTMX)."""
     # Lo más reciente primero: un APU recién creado aparece arriba de la página 1
     todos = session.exec(
         select(APU).order_by(APU.created_at.desc(), APU.id.desc())
@@ -298,46 +185,34 @@ def _renderLista(
 
     total = len(filtrados)
     paginas = max(1, ceil(total / APUS_POR_PAGINA))
-    pagina = _paginaDe(filtrados, resaltar_id, APUS_POR_PAGINA) or pagina
+    if resaltar_id is not None:
+        posicion = next((i for i, a in enumerate(filtrados) if a.id == resaltar_id), None)
+        if posicion is not None:
+            pagina = posicion // APUS_POR_PAGINA + 1
     pagina = min(max(pagina, 1), paginas)
 
     inicio = (pagina - 1) * APUS_POR_PAGINA
     visibles = filtrados[inicio:inicio + APUS_POR_PAGINA]
 
-    filtros = {
-        k: v
-        for k, v in {
-            "q": q,
-            "categoria": categoria,
-            "estado": estado,
-        }.items()
-        if v
-    }
+    filtros = {k: v for k, v in {"q": q, "categoria": categoria, "estado": estado}.items() if v}
+    base_url = LISTA_URL + "?" + (urlencode(filtros) + "&" if filtros else "")
 
-    base_url = LISTA_URL + "?" + (
-        urlencode(filtros) + "&" if filtros else ""
-    )
-
-    categorias = sorted({
-        apu.category
-        for apu in todos
-        if apu.category
-    })
-
-    nombre_plantilla = (
-        "partials/apu/tabla.html"
-        if es_htmx
-        else "apu.html"
-    )
+    # Costo (receta) y cantidad de recursos de cada APU, en 2 consultas
+    costos = costosApus(session)
+    recursos = dict(session.exec(
+        select(DetalleAPU.id_apu, func.count()).group_by(DetalleAPU.id_apu)
+    ).all())
 
     return templates.TemplateResponse(
         request=request,
-        name=nombre_plantilla,
+        name="partials/apu/tabla.html" if _esHtmx(request) else "apu.html",
         context={
             "usuario": usuario,
             "apus": visibles,
-            "resumen": _resumen(todos),
-            "categorias": categorias,
+            "costos": costos,
+            "recursos": recursos,
+            "resumen": _resumen(todos, recursos),
+            "categorias": sorted({apu.category for apu in todos if apu.category}),
             "q": q,
             "categoria": categoria,
             "estado": estado,
@@ -367,14 +242,7 @@ def listar(
 ):
     """GET /apu. Al filtrar o paginar, HTMX pide solo la tabla (no la página entera)."""
     return _renderLista(
-        request,
-        usuario,
-        session,
-        q=q,
-        categoria=categoria,
-        estado=estado,
-        pagina=pagina,
-        es_htmx=request.headers.get("HX-Request") == "true",
+        request, usuario, session, q=q, categoria=categoria, estado=estado, pagina=pagina,
     )
 
 
@@ -382,105 +250,70 @@ def listar(
 # ==========================================
 
 @router.get("/apu/nuevo")
-def mostrarFormulario(
-    request: Request,
-    usuario: CurrentUser,
-):
+def mostrarFormulario(request: Request, usuario: CurrentUser):
     """GET /apu/nuevo: formulario vacío."""
-    return _renderFormulario(
-        request,
-        usuario,
-        None,
-        "crear",
-        es_htmx=request.headers.get("HX-Request") == "true",
-    )
-
+    return _renderFormulario(request, usuario, None, "crear")
 
 
 @router.post("/apu")
 def crear(
     request: Request,
     usuario: CurrentUser,
-    code: str = Form(...),
-    name: str = Form(...),
-    unit: str = Form(...),
+    code: str = Form(""),
+    name: str = Form(""),
+    unit: str = Form(""),
     category: str = Form(""),
-    unit_cost: str = Form(...),
     description: str = Form(""),
-    real_unit_cost: str = Form(""),
     session: Session = Depends(getSession),
 ):
-    """POST /apu: valida, revisa código repetido y guarda.
+    """POST /apu: valida, asigna el código si viene vacío y abre la receta.
 
     Con HTMX los errores responden 200 (no 400) porque HTMX, por defecto, no
     inserta respuestas con código de error y el usuario no vería el mensaje.
-    El IntegrityError es la segunda barrera: si dos personas crean el mismo
-    código a la vez, el índice único de la BD rechaza el segundo.
     """
-    es_htmx = request.headers.get("HX-Request") == "true"
-
-    datos, error = _validar(
-        _datosFormulario(
-            code, name, unit, category, unit_cost, description,
-            real_unit_cost,
-        )
-    )
-
-    if error is None and _codigoExistente(session, datos["code"]):
-        error = "Ya existe un APU con ese código."
-
-    if error:
-        return _renderFormulario(
-            request,
-            usuario,
-            datos,
-            "crear",
-            error,
-            200 if es_htmx else 400,
-            es_htmx=es_htmx,
-        )
-
-    nuevo = APU(**datos)
-    session.add(nuevo)
+    escrito = {
+        "code": code, "name": name, "unit": unit,
+        "category": category, "description": description,
+    }
+    estado_error = 200 if _esHtmx(request) else 400
 
     try:
-        session.commit()
-    except IntegrityError:
-        session.rollback()
+        datos = APUValidacion.model_validate(escrito).model_dump()
+    except ValidationError as exc:
+        return _renderFormulario(request, usuario, escrito, "crear", _mensajeError(exc), estado_error)
+
+    if datos["code"] and _codigoExistente(session, datos["code"]):
         return _renderFormulario(
-            request,
-            usuario,
-            datos,
-            "crear",
-            "No se pudo guardar. Comprueba que el código no esté repetido.",
-            200 if es_htmx else 400,
-            es_htmx=es_htmx,
+            request, usuario, escrito, "crear", "Ya existe un APU con ese código.", estado_error,
         )
 
-    flash(request, "APU creado correctamente.", "success")
+    nuevo = APU(**{**datos, "code": datos["code"] or ""})
+    if datos["code"]:
+        session.add(nuevo)
+        try:
+            session.commit()
+            guardado = True
+        except IntegrityError:
+            session.rollback()
+            guardado = False
+    else:
+        guardado = conGuardadoReintentando(session, nuevo, lambda: siguienteCodigoApu(session))
 
-    if es_htmx:
-        respuesta = _renderLista(
-            request,
-            usuario,
-            session,
-            es_htmx=True,
-            resaltar_id=nuevo.id,
+    if not guardado:
+        return _renderFormulario(
+            request, usuario, escrito, "crear",
+            "No se pudo guardar. Comprueba que el código no esté repetido.", estado_error,
         )
-        # El formulario apuntaba al modal; con estas cabeceras la respuesta
-        # (la tabla actualizada) se inserta en #contenido-apu en su lugar.
-        respuesta.headers["HX-Retarget"] = "#contenido-apu"
-        respuesta.headers["HX-Reswap"] = "innerHTML"
-        # Cerrar el modal DESPUÉS del swap: si se cierra antes, vacía el formulario
-        # que hizo la petición y HTMX descarta el reemplazo del listado
-        respuesta.headers["HX-Trigger-After-Settle"] = "cerrar-modal-apu"
-        return respuesta
 
-    return RedirectResponse(LISTA_URL, status_code=303)
+    flash(request, f"APU {nuevo.code} creado. Agrega los recursos de su receta.", "success")
+    destino = f"/apu/{nuevo.id}"
+    if _esHtmx(request):
+        # HTMX navega a la receta del APU recién creado
+        return redirigirHtmx(destino)
+    return RedirectResponse(destino, status_code=303)
 
 
-
-# Editar APU
+# Editar APU (código y nombre bloqueados)
 # ==========================================
 
 @router.get("/apu/{apu_id}/editar")
@@ -492,19 +325,10 @@ def mostrarEdicion(
 ):
     """GET /apu/{id}/editar: formulario con los datos actuales del APU."""
     apu = _buscar(session, apu_id)
-
     if apu is None:
         flash(request, "El APU solicitado no existe.", "error")
         return RedirectResponse(LISTA_URL, status_code=303)
-
-    return _renderFormulario(
-        request,
-        usuario,
-        apu,
-        "editar",
-        es_htmx=request.headers.get("HX-Request") == "true",
-    )
-
+    return _renderFormulario(request, usuario, apu, "editar")
 
 
 @router.post("/apu/{apu_id}")
@@ -512,84 +336,45 @@ def actualizar(
     apu_id: int,
     request: Request,
     usuario: CurrentUser,
-    code: str = Form(...),
-    name: str = Form(...),
-    unit: str = Form(...),
+    unit: str = Form(""),
     category: str = Form(""),
-    unit_cost: str = Form(...),
     description: str = Form(""),
-    real_unit_cost: str = Form(""),
     session: Session = Depends(getSession),
 ):
-    """POST /apu/{id}: igual que crear(), pero sobre un APU existente.
+    """POST /apu/{id}: guarda unidad, categoría y descripción.
 
-    Cambiar el precio de un APU NO cambia los presupuestos ya armados: sus
-    ítems guardaron una copia del precio (ver DetallePresupuesto).
+    El código y el nombre no se modifican aunque el formulario los envíe.
     """
-    es_htmx = request.headers.get("HX-Request") == "true"
-
     apu = _buscar(session, apu_id)
-
     if apu is None:
         flash(request, "El APU solicitado ya no existe.", "error")
         return RedirectResponse(LISTA_URL, status_code=303)
 
-    datos, error = _validar(
-        _datosFormulario(
-            code, name, unit, category, unit_cost, description,
-            real_unit_cost,
-        )
-    )
-
-    datos["id"] = apu_id
-
-    if error is None and _codigoExistente(
-        session, datos["code"], excluir_id=apu_id
-    ):
-        error = "Ya existe otro APU con ese código."
-
-    if error:
+    escrito = {"unit": unit, "category": category, "description": description}
+    try:
+        datos = APUEdicionValidacion.model_validate(escrito).model_dump()
+    except ValidationError as exc:
+        vista = {"id": apu.id, "code": apu.code, "name": apu.name, **escrito}
         return _renderFormulario(
-            request,
-            usuario,
-            datos,
-            "editar",
-            error,
-            200 if es_htmx else 400,
-            es_htmx=es_htmx,
+            request, usuario, vista, "editar", _mensajeError(exc),
+            200 if _esHtmx(request) else 400,
         )
 
     for campo, valor in datos.items():
-        if campo != "id":
-            setattr(apu, campo, valor)
-
+        setattr(apu, campo, valor)
     apu.updated_at = datetime.now(timezone.utc)
     session.add(apu)
-
-    try:
-        session.commit()
-    except IntegrityError:
-        session.rollback()
-        return _renderFormulario(
-            request,
-            usuario,
-            datos,
-            "editar",
-            "No se pudieron guardar los cambios. Comprueba el código.",
-            200 if es_htmx else 400,
-            es_htmx=es_htmx,
-        )
+    session.commit()
 
     flash(request, "APU actualizado correctamente.", "success")
 
-    if es_htmx:
-        respuesta = _renderLista(
-            request,
-            usuario,
-            session,
-            es_htmx=True,
-            resaltar_id=apu.id,
-        )
+    # Si se editó desde la receta, se vuelve a la receta
+    volver = request.headers.get("HX-Current-URL", "")
+    if _esHtmx(request) and volver.split("?")[0].rstrip("/").endswith(f"/apu/{apu.id}"):
+        return redirigirHtmx(f"/apu/{apu.id}")
+
+    if _esHtmx(request):
+        respuesta = _renderLista(request, usuario, session, resaltar_id=apu.id)
         respuesta.headers["HX-Retarget"] = "#contenido-apu"
         respuesta.headers["HX-Reswap"] = "innerHTML"
         # Cerrar el modal DESPUÉS del swap: si se cierra antes, vacía el formulario
@@ -616,10 +401,8 @@ def cambiarEstado(
 ):
     """POST /apu/{id}/estado: invierte activo <-> inactivo.
 
-    Recibe los filtros y la página actuales para volver a la misma vista de
-    la tabla. Un APU inactivo no aparece en el buscador al agregar ítems.
+    Un APU inactivo no aparece en el buscador al agregar ítems a un presupuesto.
     """
-    es_htmx = request.headers.get("HX-Request") == "true"
     apu = _buscar(session, apu_id)
 
     if apu is None:
@@ -629,44 +412,24 @@ def cambiarEstado(
         apu.updated_at = datetime.now(timezone.utc)
         session.add(apu)
         session.commit()
-
-        estado_actual = "activo" if apu.is_active else "inactivo"
         flash(
             request,
-            f"El APU '{apu.code}' ahora está {estado_actual}.",
+            f"El APU '{apu.code}' ahora está {'activo' if apu.is_active else 'inactivo'}.",
             "success",
         )
 
-    if es_htmx:
+    if _esHtmx(request):
         respuesta = _renderLista(
-            request,
-            usuario,
-            session,
-            q=q,
-            categoria=categoria,
-            estado=estado,
-            pagina=pagina,
-            es_htmx=True,
+            request, usuario, session, q=q, categoria=categoria, estado=estado, pagina=pagina,
         )
         respuesta.headers["HX-Retarget"] = "#contenido-apu"
         respuesta.headers["HX-Reswap"] = "innerHTML"
         return respuesta
 
-    filtros = {
-        "q": q,
-        "categoria": categoria,
-        "estado": estado,
-        "pagina": pagina,
-    }
-
     parametros = urlencode({
         clave: valor
-        for clave, valor in filtros.items()
+        for clave, valor in {"q": q, "categoria": categoria, "estado": estado, "pagina": pagina}.items()
         if valor not in ("", None)
     })
-
     destino = f"{LISTA_URL}?{parametros}" if parametros else LISTA_URL
-    return RedirectResponse(
-        f"{destino}#apu-{apu_id}",
-        status_code=303,
-    )
+    return RedirectResponse(f"{destino}#apu-{apu_id}", status_code=303)

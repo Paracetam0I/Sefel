@@ -33,6 +33,25 @@ def formatearClp(valor: int | float | None) -> str:
     return "$ " + f"{valor:,.0f}".replace(",", ".")
 
 
+def formatearCantidad(valor: int | float | None, decimales: int = 4) -> str:
+    """Cantidad con formato chileno y sin ceros sobrantes.
+
+    12.5 -> '12,5' · 1234.25 -> '1.234,25' · 3.0 -> '3' · 0.3333 -> '0,3333'.
+    """
+    if valor is None:
+        return "—"
+    texto = f"{valor:,.{decimales}f}".rstrip("0").rstrip(".")
+    # formato inglés -> chileno: 1,234.25 -> 1.234,25
+    return texto.replace(",", "_").replace(".", ",").replace("_", ".")
+
+
+def formatearCantidadInput(valor: int | float | None) -> str:
+    """Cantidad para un <input type="number" step="any">: punto decimal, sin miles."""
+    if valor is None:
+        return ""
+    return f"{valor:.4f}".rstrip("0").rstrip(".")
+
+
 def formatearFecha(valor: datetime | None) -> str:
     """Fecha local dd/mm/aaaa; '—' si no hay fecha. Los datetime sin zona se tratan como UTC.
 

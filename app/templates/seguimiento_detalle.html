@@ -1,0 +1,93 @@
+{#
+    seguimiento_detalle.html — Seguimiento de un presupuesto, APU por APU.
+    EN SIMPLE: por cada APU del presupuesto se ve su valor (congelado al aprobar) y se
+      ingresa el VALOR REAL gastado; el saldo (valor APU − real) se calcula solo.
+      Arriba, los totales y los botones para avanzar de estado.
+    TÉCNICO: cada fila es partials/seguimiento/fila.html con su propio formulario
+      (hx-post /seguimiento/{id}/items/{item_id}); la respuesta trae la fila y, fuera de
+      banda, partials/seguimiento/totales.html (#totales-seguimiento).
+-#}
+{% extends "base.html" %}
+{% from "partials/ui.html" import encabezado, icono %}
+
+{% block title %}Seguimiento {{ presupuesto.code }}{% endblock title %}
+
+{% block content %}
+{% set puede_editar = puede(usuario, "seguimiento_edicion") %}
+{% call encabezado(presupuesto.code ~ " · " ~ presupuesto.description, "Cliente: " ~ presupuesto.client_name) %}
+    <a href="/seguimiento" class="btn btn-outline">{{ icono("anterior") }} Volver</a>
+    {% if puede_editar %}
+    {% for e in presupuesto.transiciones %}
+    <form method="post" action="/presupuestos/{{ presupuesto.id_presupuesto }}/estado"
+          {% if e.value == "DRAFT" %}onsubmit="return confirm('Volver a En elaboración descongela los precios y toma los valores actuales de las recetas. ¿Continuar?')"{% endif %}>
+        <input type="hidden" name="nuevo_estado" value="{{ e.value }}">
+        <input type="hidden" name="volver" value="{{ '/presupuestos/' ~ presupuesto.id_presupuesto ~ '/items' if e.value == 'DRAFT' else '/seguimiento/' ~ presupuesto.id_presupuesto }}">
+        <button type="submit" class="btn {{ 'btn-outline' if e.value == 'DRAFT' else 'btn-primary' }}">
+            → {{ etiquetas_estado[e.value] }}
+        </button>
+    </form>
+    {% endfor %}
+    {% endif %}
+{% endcall %}
+
+{% include "partials/seguimiento/totales.html" %}
+
+<section class="card mt-8 overflow-hidden">
+    <div class="flex flex-wrap items-center justify-between gap-4 p-5">
+        <h2 class="text-lg font-bold text-sefel-black">Valor del APU vs. valor real</h2>
+        <p class="text-sm text-neutral-500">
+            {% if puede_editar %}Escribe el valor real de cada APU y pulsa Guardar (o Enter).{% else %}Tu rol solo permite consultar.{% endif %}
+        </p>
+    </div>
+    <div class="overflow-x-auto">
+        <table class="w-full min-w-[64rem] text-left">
+            <thead class="border-y border-gray-100 bg-gray-50">
+                <tr>
+                    <th class="th">APU</th>
+                    <th class="th">Unidad</th>
+                    <th class="th text-right">Cantidad</th>
+                    <th class="th text-right">Valor APU</th>
+                    <th class="th text-right">Valor real</th>
+                    <th class="th text-right">Saldo</th>
+                    <th class="th text-right">Avance</th>
+                </tr>
+            </thead>
+            <tbody class="divide-y divide-gray-100">
+                {% for linea in lineas %}
+                    {% include "partials/seguimiento/fila.html" %}
+                {% else %}
+                <tr><td colspan="7" class="td py-8 text-center text-neutral-500">Este presupuesto no tiene APU.</td></tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</section>
+
+{% if categorias %}
+<section class="card mt-8 overflow-hidden">
+    <h2 class="p-5 text-lg font-bold text-sefel-black">Por categoría de APU</h2>
+    <table class="w-full text-left text-sm">
+        <thead class="border-y border-gray-100 bg-gray-50">
+            <tr>
+                <th class="th">Categoría</th>
+                <th class="th text-right">Ítems</th>
+                <th class="th text-right">Valor APU</th>
+                <th class="th text-right">Valor real</th>
+                <th class="th text-right">Saldo</th>
+            </tr>
+        </thead>
+        <tbody class="divide-y divide-gray-100">
+            {% for c in categorias %}
+            <tr>
+                <td class="td font-semibold text-sefel-black">{{ c.categoria }}</td>
+                <td class="td text-right text-neutral-500">{{ c.cantidad_items }}</td>
+                <td class="td whitespace-nowrap text-right">{{ c.cotizado | clp }}</td>
+                <td class="td whitespace-nowrap text-right">{{ c.real | clp }}</td>
+                <td class="td whitespace-nowrap text-right {{ 'text-red-700' if c.saldo < 0 else 'text-green-700' if c.saldo > 0 else 'text-neutral-500' }}">{{ c.saldo | clp }}</td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</section>
+{% endif %}
+{% endblock content %}

@@ -53,65 +53,64 @@ flowchart LR
 
 ## 2. Recorrido de una petición (ejemplo completo)
 
-**Caso: el usuario agrega un ítem a un presupuesto.** Sirve como modelo mental para cualquier otra acción.
+**Caso: el usuario agrega un APU (receta) a un presupuesto.** Sirve como modelo mental para cualquier otra acción.
 
 | Paso | Qué ocurre | Archivo |
 |---|---|---|
-| 1 | En **Presupuestos**, el usuario pulsa el ícono **+** de una fila | `templates/partials/presupuesto/tabla.html` |
-| 2 | Se abre `GET /presupuestos/{id}/items/nuevo` | `core/routers/items.py` |
+| 1 | En **Presupuestos**, el usuario pulsa el código o el nombre de una fila (o el ícono 👁) | `templates/partials/presupuesto/tabla.html` |
+| 2 | Se abre `GET /presupuestos/{id}/items` | `core/routers/items.py` (`mostrarDetalle`) |
 | 3 | `requireRoles(...)` comprueba la sesión y el rol (BUDGETS, BOTH o ADMIN) | `core/dependencies.py` + `core/permisos.py` |
-| 4 | Se muestra la página "Agregar ítem" con los "APU asignados" | `templates/item_nuevo.html` |
-| 5 | El usuario escribe en el buscador → HTMX llama a `GET /api/apu/buscar` | `routers/items.py` → `partials/apu/buscar_resultados.html` |
-| 6 | Al elegir un APU → `GET /api/apu/{id}/autocompletar` rellena unidad y costos | `routers/items.py` → `partials/apu/autocompletar_campos.html` |
-| 7 | Envía el formulario → `POST /presupuestos/{id}/items` | `routers/items.py` (`crearItem`) |
-| 8 | Se crea un `DetallePresupuesto` con una **copia** de los costos del APU | `models/detalle_presupuesto.py` |
-| 9 | `calcularSubtotales()` y `recalcularPresupuesto()` actualizan los totales | `core/calculos.py` |
-| 10 | `flash(...)` deja el aviso "Ítem agregado correctamente." | `core/flash.py` → `partials/flash.html` |
-| 11 | Redirige otra vez a la página del paso 4, ya con el ítem nuevo en la tabla | `routers/items.py` |
+| 4 | Se muestra el detalle del presupuesto con sus APU | `templates/presupuesto_detalle.html` |
+| 5 | El usuario escribe en el buscador → HTMX llama a `GET /api/apu/buscar` (con el costo de cada receta) | `routers/items.py` → `partials/apu/buscar_resultados.html` |
+| 6 | Al elegir un APU → `GET /api/apu/{id}/autocompletar` muestra unidad y valor de la receta | `routers/items.py` → `partials/apu/autocompletar_campos.html` |
+| 7 | Envía cantidad → `POST /presupuestos/{id}/items` | `routers/items.py` (`crearItem`) |
+| 8 | Se crea un `DetallePresupuesto`; `recalcularPresupuesto()` le pone el costo vigente de la receta (`costosApus`) y suma los totales | `models/detalle_presupuesto.py` + `core/calculos.py` |
+| 9 | `flash(...)` deja el aviso y se redirige al detalle | `core/flash.py` → `partials/flash.html` |
+| 10 | Al **aprobar** el presupuesto (`POST /presupuestos/{id}/estado`), los valores quedan congelados y aparece en **Seguimiento** | `routers/presupuestos.py` (`cambiarEstadoPresupuesto`) |
 
 ---
 
 ## 3. Modelos y cómo se relacionan
 
-Los modelos están en `app/models/`. Cada uno es una tabla de SQLite. Las migraciones de Alembic en `alembic/versions/` definen cómo se crean y cambian esas tablas.
+Los modelos están en `app/models/`. Cada uno es una tabla de SQLite. Las migraciones de Alembic en `alembic/versions/` definen cómo se crean y cambian esas tablas (la del paso a recetas es `b8d4f2a61c37`).
 
 ```mermaid
 erDiagram
+    MATERIAL ||--o{ DETALLE_APU : "recurso de la receta (id_material, RESTRICT)"
+    APU ||--o{ DETALLE_APU : "receta (id_apu, CASCADE)"
+    APU ||--o{ DETALLE_PRESUPUESTO : "ítem (id_apu, RESTRICT)"
+    PRESUPUESTO ||--o{ DETALLE_PRESUPUESTO : "ítems (id_presupuesto, CASCADE)"
+    CLIENTE ||--o{ PRESUPUESTO : "cliente (id_cliente)"
     USER ||--o{ PRESUPUESTO : "crea (id_usuario)"
-    PRESUPUESTO ||--o{ DETALLE_PRESUPUESTO : "tiene ítems (id_presupuesto)"
-    APU ||--o{ DETALLE_PRESUPUESTO : "origen del ítem (id_apu)"
     USER ||--o{ AUDITORIA_CUENTAS : "cuenta afectada / actor"
 ```
 
 | Modelo (archivo) | Tabla | Qué representa | Conectado con |
 |---|---|---|---|
-| `User` (`user.py`) | `user` | Cuentas, rol, bloqueo por intentos fallidos | `Presupuesto` (quién lo creó), `AuditoriaCuenta` |
-| `APU` (`apu.py`) | `apu` | Catálogo de precios unitarios: costo **cotizado** (`unit_cost`) y **real** (`real_unit_cost`) | `DetallePresupuesto` |
-| `Presupuesto` (`presupuesto.py`) | `presupuesto` | Cabecera: cliente, fechas, estado, porcentajes y totales | `User`, `DetallePresupuesto` |
-| `DetallePresupuesto` (`detalle_presupuesto.py`) | `detalle_presupuesto` | Cada línea (ítem) del presupuesto | `Presupuesto`, `APU` |
+| `Material` (`material.py`) | `material` | **Base de Datos**: recurso con categoría fija (`CategoriaRecurso`), código correlativo, unidad y costo unitario | `DetalleAPU` |
+| `APU` (`apu.py`) | `apu` | Partida reutilizable (**receta**); su costo se calcula, no se guarda | `DetalleAPU`, `DetallePresupuesto` |
+| `DetalleAPU` (`detalle_apu.py`) | `detalle_apu` | Línea de la receta: recurso × cantidad | `APU`, `Material` |
+| `Cliente` (`cliente.py`) | `cliente` | Cliente (el nombre puede repetirse; el RUT, si existe, es único) | `Presupuesto` |
+| `Presupuesto` (`presupuesto.py`) | `presupuesto` | Cabecera: código, cliente, fechas, estado, porcentajes y totales | `User`, `Cliente`, `DetallePresupuesto` |
+| `DetallePresupuesto` (`detalle_presupuesto.py`) | `detalle_presupuesto` | Ítem: APU, cantidad, valor del APU (congelado al aprobar) y valor real | `Presupuesto`, `APU` |
+| `User` (`user.py`) | `user` | Cuentas, rol, bloqueo por intentos fallidos | `Presupuesto`, `AuditoriaCuenta` |
 | `AuditoriaCuenta` (`auditoria.py`) | `auditoria_cuentas` | Registro de bloqueos, reactivaciones y desactivaciones | `User` |
 
-### `presupuesto` y `detalle_presupuesto`: por qué están conectados
+### Costo de un APU
+`core/calculos.py::costosApus` suma `cantidad × material.unit_cost` de cada línea de la receta (con `Decimal`, redondeando una vez al final). `recetaApu` agrega el desglose por categoría para la pantalla de la receta.
 
-- **Relación:** un `Presupuesto` tiene muchos `DetallePresupuesto` (uno por ítem). La clave foránea es `detalle_presupuesto.id_presupuesto`. La relación usa `cascade="all, delete-orphan"`: si se borra el presupuesto, también se borran sus ítems.
-- **Qué hacen juntos:** el detalle guarda las líneas (cantidad × costo) y el presupuesto guarda la **suma** de esas líneas y lo que se calcula a partir de ella. `core/calculos.py::recalcularPresupuesto` lee los detalles y escribe en el presupuesto `total_cotizado`, `total_real`, gastos generales, utilidad, IVA y total.
-- **Por qué el detalle copia los costos:** `estimated_unit_cost` y `real_unit_cost` son una **foto** del APU en el momento de agregarlo. Si después cambia el precio del APU en el catálogo, los presupuestos que ya existen no cambian. `id_apu` se guarda solo para saber de qué APU salió cada línea.
-- **Funcionalidad a la que pertenecen:** armar presupuestos y cotizarlos.
-- **Dónde lo ve el usuario:**
-  - Ítems: **Presupuestos → ícono +** (`/presupuestos/{id}/items/nuevo`), tabla "APU asignados".
-  - Totales: columna de monto en el listado de **Presupuestos**, pantalla **%** (`/presupuestos/{id}/porcentajes`) y el **PDF** exportado.
-
-### `apu` y `detalle_presupuesto`
-- El APU es el **catálogo** y el detalle es su **uso** dentro de un presupuesto.
-- `core/calculos.py::totalesPorCategoria` une las dos tablas para agrupar los ítems por `APU.category`. El resultado aparece en la pantalla **%**.
-- Un APU inactivo (`is_active = False`) no se puede agregar a un presupuesto nuevo: `/api/apu/{id}/autocompletar` devuelve 404 y `crearItem` lo rechaza.
+### `presupuesto` y `detalle_presupuesto`
+- Un `Presupuesto` tiene muchos `DetallePresupuesto` (`cascade="all, delete-orphan"` y `ON DELETE CASCADE`).
+- `recalcularPresupuesto` escribe en el presupuesto `total_cotizado` (costo directo), `total_real`, gastos generales, utilidad, IVA y total.
+- **Congelamiento (RN-06):** en *En elaboración* `recalcularPresupuesto` vuelve a leer el costo de cada receta; en los demás estados respeta `estimated_unit_cost`. `recalcularBorradoresConApus` se llama al cambiar un recurso o una receta.
+- **Seguimiento:** `real_subtotal` es el valor real que registra SEFEL; `saldo = subtotal − real_subtotal`.
 
 ### `user`, `presupuesto` y `auditoria_cuentas`
 - `presupuesto.id_usuario` indica quién lo creó. No limita quién puede editarlo: cualquier rol de edición edita todos los presupuestos.
 - `core/bloqueo.py` modifica `User` (intentos, bloqueo) y escribe en `AuditoriaCuenta` en la misma operación.
 
 ### Modelos de validación (no son tablas)
-En los mismos archivos hay clases sin `table=True`: `APUValidacion`, `PresupuestoValidacion` y `PorcentajesValidacion`. Validan los formularios antes de guardar y usan las reglas de `core/validaciones.py`.
+`MaterialValidacion`/`MaterialEdicionValidacion`, `APUValidacion`/`APUEdicionValidacion`, `PresupuestoValidacion`/`PresupuestoEdicionValidacion` y `PorcentajesValidacion`. Las versiones de edición no incluyen los campos bloqueados (código, nombre, categoría). Usan las reglas de `core/validaciones.py`.
 
 ---
 
@@ -149,36 +148,46 @@ Formato de cada módulo: **qué hace · archivos conectados · dónde lo ve el u
 - **Usuario:** `/dashboard`, la primera pantalla después del login. Cada bloque aparece solo si `puede(usuario, ...)`.
 - **Roles:** todos los autenticados.
 
-### 4.4 Catálogo de APU
-- **Qué hace:** crea, edita, activa o desactiva APU, con filtros y paginación.
-- **Archivos:**
-  - `routers/apu.py` → `models/apu.py` (`APU`, `APUValidacion`) → `core/validaciones.py`.
-  - Página completa: `templates/apu.html` (incluye `partials/apu/tabla.html`).
-  - Formulario: `partials/apu/formulario.html` (con HTMX) o `apu/formulario.html` (sin HTMX).
-- **Usuario:** menú lateral **APU** → `/apu`. El botón "Nuevo" abre el formulario y el interruptor de cada fila activa o desactiva el APU.
+### 4.4 Base de Datos de recursos
+- **Qué hace:** crea, edita (unidad, costo, descripción), activa o desactiva recursos, con filtros por categoría fija, texto y estado.
+- **Archivos:** `routers/materiales.py` → `models/material.py` → `core/codigos.py` (código correlativo) → `core/calculos.py` (recalcula borradores al cambiar un costo) → `templates/base_datos.html`, `partials/base_datos/tabla.html`, `partials/base_datos/formulario.html`.
+- **Usuario:** menú lateral **Base de Datos** → `/base-datos`.
 - **Roles:** MATERIALS, BOTH, ADMIN.
 
-### 4.5 Presupuestos (cabecera)
-- **Qué hace:** lista, crea y edita presupuestos y cambia su estado (DRAFT, ACTIVE o CLOSE).
+### 4.5 Catálogo de APU y su receta
+- **Qué hace:** crea APU (código opcional), edita sus datos (código y nombre bloqueados), los activa o desactiva, y arma su **receta** con recursos de la Base de Datos (costo en tiempo real).
 - **Archivos:**
-  - `routers/presupuestos.py` → `models/presupuesto.py` (`Presupuesto`, `PresupuestoValidacion`, `StatusPresupuestos`).
-  - Página: `templates/presupuesto.html` (incluye `partials/presupuesto/resumen.html` y `partials/presupuesto/tabla.html`).
-  - Formulario: `partials/presupuesto/formulario.html`.
-- **Usuario:** menú lateral **Presupuestos** → `/presupuestos`. Cada fila tiene los botones editar ✎, **%** y **+**.
+  - `routers/apu.py` (catálogo) y `routers/detalle_apu.py` (receta y `/api/materiales/buscar`) → `models/apu.py`, `models/detalle_apu.py` → `core/calculos.py`.
+  - Catálogo: `templates/apu.html` + `partials/apu/tabla.html` + `partials/apu/formulario.html`.
+  - Receta: `templates/apu_receta.html` + `partials/apu/receta.html` + `partials/apu/buscar_materiales.html`.
+- **Usuario:** menú lateral **APU** → `/apu`; el nombre o el ícono 📋 abre la receta `/apu/{id}`.
+- **Roles:** MATERIALS, BOTH, ADMIN.
+
+### 4.6 Presupuestos (cabecera y estados)
+- **Qué hace:** lista (filtro por estado), crea (código correlativo, cliente con autocompletado), edita (código y nombre bloqueados), cambia el estado según `TRANSICIONES` y elimina borradores.
+- **Archivos:**
+  - `routers/presupuestos.py` → `models/presupuesto.py` → `routers/clientes.py` (`resolverCliente`, `/api/clientes/buscar`) → `core/codigos.py`.
+  - Página: `templates/presupuesto.html` (+ `partials/presupuesto/resumen.html`, `tabla.html`). Formulario: `partials/presupuesto/formulario.html` + `partials/presupuesto/clientes.html` (o `presupuesto/formulario.html` sin HTMX).
+- **Usuario:** menú lateral **Presupuestos** → `/presupuestos`. Cada fila tiene editar ✎, **%**, detalle 👁, seguimiento 📈 (si está aprobado) y eliminar 🗑 (si está en elaboración). Ya no hay "+".
 - **Roles:** ver: BUDGETS, BOTH, ADMIN, VIEWER · editar: BUDGETS, BOTH, ADMIN.
 
-### 4.6 Ítems del presupuesto (`detalle_presupuesto`)
-- **Qué hace:** agrega y edita las líneas de un presupuesto a partir del catálogo de APU.
-- **Archivos:** `routers/items.py` → `models/detalle_presupuesto.py` + `models/apu.py` + `models/presupuesto.py` → `core/calculos.py` → `templates/item_nuevo.html`, `partials/apu/buscar_resultados.html`, `partials/apu/autocompletar_campos.html`.
-- **Usuario:** ícono **+** del listado de Presupuestos → `/presupuestos/{id}/items/nuevo`.
+### 4.7 Ítems del presupuesto (`detalle_presupuesto`)
+- **Qué hace:** agrega APU con su cantidad, cambia cantidades y quita ítems (solo en elaboración).
+- **Archivos:** `routers/items.py` → `models/detalle_presupuesto.py` + `models/apu.py` → `core/calculos.py` → `templates/presupuesto_detalle.html`, `partials/apu/buscar_resultados.html`, `partials/apu/autocompletar_campos.html`.
+- **Usuario:** código o nombre del presupuesto en el listado → `/presupuestos/{id}/items`.
 - **Roles:** BUDGETS, BOTH, ADMIN.
-- Ver el [recorrido completo](#2-recorrido-de-una-petición-ejemplo-completo) y la [relación con presupuesto](#presupuesto-y-detalle_presupuesto-por-qué-están-conectados).
 
-### 4.7 Porcentajes y totales
-- **Qué hace:** define el % de gastos generales, utilidad e IVA, y los montos fijos de costo directo y costo neto. Muestra los totales por categoría.
-- **Archivos:** `routers/presupuestos.py` (`/presupuestos/{id}/porcentajes`) → `PorcentajesValidacion` → `core/calculos.py` (`calcularMontos`, `recalcularPresupuesto`, `totalesPorCategoria`) → `presupuesto_porcentajes.html` / `partials/presupuesto/porcentajes.html`.
+### 4.7b Porcentajes y totales
+- **Qué hace:** define el % de gastos generales, utilidad e IVA y un precio neto acordado opcional (solo en elaboración). El costo directo y el indirecto se calculan.
+- **Archivos:** `routers/presupuestos.py` (`/presupuestos/{id}/porcentajes`) → `PorcentajesValidacion` → `core/calculos.py` → `presupuesto_porcentajes.html` / `partials/presupuesto/porcentajes.html`.
 - **Usuario:** botón **%** del listado de Presupuestos.
 - **Roles:** ver: incluye VIEWER · guardar: BUDGETS, BOTH, ADMIN.
+
+### 4.7c Control de Seguimiento
+- **Qué hace:** por cada APU de un presupuesto aprobado, en ejecución o terminado muestra el valor del APU, permite registrar el valor real y calcula el saldo. Lista separada por estado.
+- **Archivos:** `routers/seguimiento.py` → `core/calculos.py` (`lineasSeguimiento`, `calcularSaldo`) → `templates/seguimiento.html`, `seguimiento_detalle.html`, `partials/seguimiento/*.html`.
+- **Usuario:** menú lateral **Seguimiento** → `/seguimiento`.
+- **Roles:** ver: BUDGETS, BOTH, ADMIN, VIEWER · registrar: BUDGETS, BOTH, ADMIN.
 
 ### 4.8 Exportar PDF
 - **Qué hace:** genera la cotización en PDF con ReportLab.
@@ -205,14 +214,17 @@ Formato de cada módulo: **qué hace · archivos conectados · dónde lo ve el u
 |---|---|---|---|
 | Login | `/login` | `main.py` (`mostrarLogin` / `procesarLogin`) | `auth/login.html` |
 | Dashboard | `/dashboard` | `dashboard.py` | `dashboard.html` |
+| Base de Datos | `/base-datos` | `materiales.py` | `base_datos.html` + `partials/base_datos/*.html` |
 | Listado de APU | `/apu` | `apu.py` | `apu.html` + `partials/apu/tabla.html` |
+| Receta de un APU | `/apu/{id}` | `detalle_apu.py` | `apu_receta.html` + `partials/apu/receta.html` |
 | Nuevo / editar APU | `/apu/nuevo`, `/apu/{id}/editar` | `apu.py` | `partials/apu/formulario.html` (o `apu/formulario.html`) |
 | Listado de presupuestos | `/presupuestos` | `presupuestos.py` | `presupuesto.html` + `partials/presupuesto/tabla.html` + `resumen.html` |
 | Nuevo / editar presupuesto | `/presupuestos/nuevo`, `/presupuestos/{id}/editar` | `presupuestos.py` | `partials/presupuesto/formulario.html` |
 | Porcentajes (botón %) | `/presupuestos/{id}/porcentajes` | `presupuestos.py` | `presupuesto_porcentajes.html` / `partials/presupuesto/porcentajes.html` |
 | Exportar (selector) | `/presupuestos/exportar` | `presupuestos.py` | `partials/presupuesto/exportar.html` |
 | PDF | `/presupuestos/{id}/pdf` | `presupuestos.py` → `pdf_presupuesto.py` | (archivo PDF) |
-| Agregar / editar ítems (botón +) | `/presupuestos/{id}/items/nuevo` | `items.py` | `item_nuevo.html` |
+| Detalle del presupuesto (APU) | `/presupuestos/{id}/items` | `items.py` | `presupuesto_detalle.html` |
+| Seguimiento | `/seguimiento`, `/seguimiento/{id}` | `seguimiento.py` | `seguimiento.html`, `seguimiento_detalle.html` |
 | Buscador de APU (dentro de ítems) | `/api/apu/buscar` | `items.py` | `partials/apu/buscar_resultados.html` |
 | Usuarios | `/admin/users` | `admin.py` | `admin-panel/list.html` |
 | Sin permiso | (cualquiera) | `handlers.py` | `errors/403.html` |
@@ -224,7 +236,7 @@ Formato de cada módulo: **qué hace · archivos conectados · dónde lo ve el u
 
 | Archivo | Para qué sirve | Quién lo usa |
 |---|---|---|
-| `app/templates.py` | Configura Jinja2 y expone a las plantillas `puede`, `REGLAS_HTML`, `get_flashed_messages` y los filtros `clp`, `fecha`, `rol_label` e `iniciales` | Todos los routers |
+| `app/templates.py` | Configura Jinja2 y expone a las plantillas `puede`, `REGLAS_HTML`, `get_flashed_messages` y los filtros `clp`, `fecha`, `rol_label`, `iniciales`, `cantidad`, `cantidad_input`, `estado_label` y `categoria_label` | Todos los routers |
 | `core/db.py` | `getSession` (una sesión de BD por petición) | Todos los routers, `inicializacion.py` |
 | `core/dependencies.py` | Usuario actual y verificación de roles | Todos los routers |
 | `core/permisos.py` | Fuente única de "qué rol entra a qué" | Routers y plantillas (`sidebar.html`) |

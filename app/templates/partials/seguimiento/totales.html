@@ -1,0 +1,20 @@
+{#
+    partials/seguimiento/totales.html — Tarjetas de totales del seguimiento de un presupuesto.
+    Con `totales_oob` viaja fuera de banda (hx-swap-oob) al guardar un valor real.
+-#}
+{% from "partials/ui.html" import stat_card, estado_badge %}
+<section id="totales-seguimiento" class="mt-8 grid grid-cols-2 gap-5 lg:grid-cols-4" aria-label="Totales"
+         {% if totales_oob %}hx-swap-oob="true"{% endif %}>
+    <div class="card p-5">
+        <p class="text-sm text-neutral-600">Estado</p>
+        <p class="mt-3">{{ estado_badge(presupuesto.status) }}</p>
+        <p class="mt-2 text-sm text-neutral-500">Precios congelados</p>
+    </div>
+    {{ stat_card("Valor de los APU", presupuesto.total_cotizado | clp, "Costo directo presupuestado") }}
+    {{ stat_card("Valor real", presupuesto.total_real | clp, "Ingresado por SEFEL") }}
+    <div class="card p-5">
+        <p class="text-sm text-neutral-600">Saldo</p>
+        <p class="mt-3 text-3xl font-extrabold tracking-tight {{ 'text-red-700' if presupuesto.saldo < 0 else 'text-sefel-black' }}">{{ presupuesto.saldo | clp }}</p>
+        <p class="mt-2 text-sm text-neutral-500">{{ "Sobrecosto: lo real supera a los APU" if presupuesto.saldo < 0 else "Valor APU − valor real" }}</p>
+    </div>
+</section>

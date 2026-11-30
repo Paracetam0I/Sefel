@@ -1,0 +1,24 @@
+{#
+    presupuesto/formulario.html — Formulario de presupuesto como página completa
+    (se usa al entrar por URL directa o sin JavaScript).
+-#}
+{% extends "base.html" %}
+
+{% block title %}{{ "Editar presupuesto" if modo == "editar" else "Nuevo presupuesto" }}{% endblock title %}
+
+{% block content %}
+<div class="mb-8">
+    <h1 class="text-3xl font-bold tracking-tight text-sefel-black">
+        {{ "Editar presupuesto" if modo == "editar" else "Nuevo presupuesto" }}
+    </h1>
+    <p class="mt-1.5 text-[15px] text-neutral-500">
+        <a href="/presupuestos" class="font-semibold text-sefel-red hover:underline">Volver a presupuestos</a>
+    </p>
+</div>
+
+{# hx-disable: en página completa el formulario se envía como POST normal
+   (el servidor redirige al listado); el cliente se resuelve por su nombre. #}
+<section class="card max-w-3xl p-6" hx-disable>
+    {% include "partials/presupuesto/formulario.html" %}
+</section>
+{% endblock content %}

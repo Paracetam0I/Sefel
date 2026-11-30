@@ -21,15 +21,30 @@
 | `/presupuestos/{id}/porcentajes` | POST | Rol de edición: `BUDGETS`, `BOTH` o `ADMIN` | Redirige a `/login`; con otro rol, 403 |
 | `/presupuestos/{id}/editar` | GET | Rol de edición: `BUDGETS`, `BOTH` o `ADMIN` | Redirige a `/login`; con otro rol, 403 |
 | `/presupuestos/{id}` | POST | Rol de edición: `BUDGETS`, `BOTH` o `ADMIN` | Redirige a `/login`; con otro rol, 403 |
-| `/presupuestos/{id}/estado` | POST | Rol de edición: `BUDGETS`, `BOTH` o `ADMIN` | Redirige a `/login`; con otro rol, 403 |
-| `/presupuestos/{id}/items/nuevo` | GET | Rol de edición: `BUDGETS`, `BOTH` o `ADMIN` (sin exclusividad por creador) | Redirige a `/login`; con otro rol, 403 |
-| `/presupuestos/{id}/items` | POST | Rol de edición: `BUDGETS`, `BOTH` o `ADMIN` | Redirige a `/login`; con otro rol, 403 |
-| `/presupuestos/{id}/items/{item_id}` | POST | Rol de edición: `BUDGETS`, `BOTH` o `ADMIN` | Redirige a `/login`; con otro rol, 403 |
+| `/presupuestos/{id}/estado` | POST | Rol de edición: `BUDGETS`, `BOTH` o `ADMIN`; solo transiciones permitidas (En elaboración → Aprobado → En ejecución → Terminado) | Redirige a `/login`; con otro rol, 403 |
+| `/presupuestos/{id}/eliminar` | POST | Rol de edición: `BUDGETS`, `BOTH` o `ADMIN`; solo En elaboración (ítems en cascada) | Redirige a `/login`; con otro rol, 403 |
+| `/presupuestos/{id}/items` | GET | Rol de edición: `BUDGETS`, `BOTH` o `ADMIN` (detalle: APU del presupuesto, sin exclusividad por creador) | Redirige a `/login`; con otro rol, 403 |
+| `/presupuestos/{id}/items/nuevo` | GET | Igual que la anterior (ruta antigua) | Redirige a `/login`; con otro rol, 403 |
+| `/presupuestos/{id}/items` | POST | Rol de edición: `BUDGETS`, `BOTH` o `ADMIN`; solo En elaboración | Redirige a `/login`; con otro rol, 403 |
+| `/presupuestos/{id}/items/{item_id}` | POST | Rol de edición: `BUDGETS`, `BOTH` o `ADMIN`; solo En elaboración | Redirige a `/login`; con otro rol, 403 |
+| `/presupuestos/{id}/items/{item_id}/eliminar` | POST | Rol de edición: `BUDGETS`, `BOTH` o `ADMIN`; solo En elaboración | Redirige a `/login`; con otro rol, 403 |
+| `/seguimiento` | GET | Rol de Presupuestos: `BUDGETS`, `BOTH`, `ADMIN`, `VIEWER` | Redirige a `/login`; con otro rol, 403 |
+| `/seguimiento/{id}` | GET | Rol de Presupuestos: `BUDGETS`, `BOTH`, `ADMIN`, `VIEWER`; si está En elaboración redirige al detalle | Redirige a `/login`; con otro rol, 403 |
+| `/seguimiento/{id}/items/{item_id}` | POST | Rol de edición: `BUDGETS`, `BOTH` o `ADMIN` (valor real) | Redirige a `/login`; con otro rol, 403 |
+| `/base-datos` | GET, POST | Rol de Base de Datos: `MATERIALS`, `BOTH` o `ADMIN` | Redirige a `/login`; con otro rol, 403 |
+| `/base-datos/nuevo` | GET | Rol de Base de Datos | Redirige a `/login`; con otro rol, 403 |
+| `/base-datos/{id}/editar` | GET | Rol de Base de Datos | Redirige a `/login`; con otro rol, 403 |
+| `/base-datos/{id}` | POST | Rol de Base de Datos (código, nombre y categoría no cambian) | Redirige a `/login`; con otro rol, 403 |
+| `/base-datos/{id}/estado` | POST | Rol de Base de Datos | Redirige a `/login`; con otro rol, 403 |
 | `/apu` | GET, POST | Rol de APU: `MATERIALS`, `BOTH` o `ADMIN` | Redirige a `/login`; con otro rol, 403 |
 | `/apu/nuevo` | GET | Rol de APU: `MATERIALS`, `BOTH` o `ADMIN` | Redirige a `/login`; con otro rol, 403 |
+| `/apu/{id}` | GET | Rol de APU: `MATERIALS`, `BOTH` o `ADMIN` (receta del APU) | Redirige a `/login`; con otro rol, 403 |
 | `/apu/{id}/editar` | GET | Rol de APU: `MATERIALS`, `BOTH` o `ADMIN` | Redirige a `/login`; con otro rol, 403 |
 | `/apu/{id}` | POST | Rol de APU: `MATERIALS`, `BOTH` o `ADMIN` | Redirige a `/login`; con otro rol, 403 |
 | `/apu/{id}/estado` | POST | Rol de APU: `MATERIALS`, `BOTH` o `ADMIN` | Redirige a `/login`; con otro rol, 403 |
+| `/apu/{id}/recursos` | POST | Rol de APU: `MATERIALS`, `BOTH` o `ADMIN` (agregar recurso a la receta) | Redirige a `/login`; con otro rol, 403 |
+| `/apu/{id}/recursos/{detalle_id}` | POST | Rol de APU: `MATERIALS`, `BOTH` o `ADMIN` (cambiar cantidad) | Redirige a `/login`; con otro rol, 403 |
+| `/apu/{id}/recursos/{detalle_id}/eliminar` | POST | Rol de APU: `MATERIALS`, `BOTH` o `ADMIN` (quitar recurso) | Redirige a `/login`; con otro rol, 403 |
 | `/admin/users` | GET, POST | Rol `ADMIN` | Redirige a `/login`; con otro rol, 403 |
 | `/admin/users/new` | GET | Rol `ADMIN` | Redirige a `/admin/users?nuevo=1` |
 | `/admin/users/{id}` | POST | Rol `ADMIN` | Redirige a `/login`; con otro rol, 403 |
@@ -38,6 +53,8 @@
 | `/api/saludo` | GET | Login (`getCurrentUser`) | 401 en JSON (HTMX: `HX-Redirect` a `/login`) |
 | `/api/apu/buscar` | GET | Rol `ADMIN`, `BUDGETS` o `BOTH` | 401 en JSON; con otro rol, 403 en JSON |
 | `/api/apu/{id}/autocompletar` | GET | Rol `ADMIN`, `BUDGETS` o `BOTH` (404 si el APU está inactivo) | 401 en JSON; con otro rol, 403 en JSON |
+| `/api/materiales/buscar` | GET | Rol de APU: `MATERIALS`, `BOTH` o `ADMIN` (solo recursos activos) | 401 en JSON; con otro rol, 403 en JSON |
+| `/api/clientes/buscar` | GET | Rol `ADMIN`, `BUDGETS` o `BOTH` | 401 en JSON; con otro rol, 403 en JSON |
 | `/protegido` | GET | Login (ruta de prueba) | Redirige a `/login` |
 | `/prueba/solo-admin` | GET | Rol `ADMIN` (ruta de prueba) | Redirige a `/login`; con otro rol, 403 |
 | `/prueba/presupuestos` | GET | Rol `ADMIN` o `BUDGETS` (ruta de prueba) | Redirige a `/login`; con otro rol, 403 |
@@ -55,7 +72,10 @@ Definidos en `app/core/permisos.py` (fuente única para routers y plantillas):
 | Módulo | Roles |
 |---|---|
 | Usuarios (`/admin/users`) | `ADMIN` |
-| APU | `MATERIALS`, `BOTH`, `ADMIN` |
+| Base de Datos (`/base-datos`) | `MATERIALS`, `BOTH`, `ADMIN` |
+| APU (recetas) | `MATERIALS`, `BOTH`, `ADMIN` |
+| Seguimiento (ver) | `BUDGETS`, `BOTH`, `ADMIN`, `VIEWER` |
+| Seguimiento (valor real) | `BUDGETS`, `BOTH`, `ADMIN` |
 | Presupuestos (ver y exportar) | `BUDGETS`, `BOTH`, `ADMIN`, `VIEWER` |
 | Presupuestos (crear/editar) | `BUDGETS`, `BOTH`, `ADMIN` — cualquiera, sin exclusividad por creador |
 | Dashboard | Todos los autenticados |

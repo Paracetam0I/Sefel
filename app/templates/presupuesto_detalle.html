@@ -1,0 +1,187 @@
+{#
+    presupuesto_detalle.html — Detalle de un presupuesto: sus APU (routers/items.py).
+    EN SIMPLE: arriba, el estado y los totales. Si está En elaboración: 1) buscas un
+      APU, 2) lo eliges (se muestra su unidad y el valor de su receta), 3) indicas la
+      cantidad y lo agregas. Abajo, los APU ya agregados: se cambia la cantidad o se
+      quitan. Si ya está aprobado, todo queda en solo lectura (precios congelados).
+    TÉCNICO:
+      - Buscador: hx-get="/api/apu/buscar" (300 ms sin teclear) -> #resultados-apu.
+      - Elegir uno -> /api/apu/{id}/autocompletar rellena #campos-apu.
+      - Guardar/editar/quitar: POST normales (redirigen de vuelta aquí).
+-#}
+{% extends "base.html" %}
+{% from "partials/ui.html" import encabezado, icono, estado_badge %}
+
+{% block title %}Presupuesto {{ presupuesto.code }}{% endblock title %}
+
+{% block content %}
+{% call encabezado(presupuesto.code ~ " · " ~ presupuesto.description, "Cliente: " ~ presupuesto.client_name) %}
+    <a href="/presupuestos" class="btn btn-outline">{{ icono("anterior") }} Volver</a>
+    {% if presupuesto.tiene_seguimiento %}
+    <a href="/seguimiento/{{ presupuesto.id_presupuesto }}" class="btn btn-primary">{{ icono("seguimiento") }} Seguimiento</a>
+    {% endif %}
+{% endcall %}
+
+<section class="mt-8 grid grid-cols-2 gap-5 lg:grid-cols-4" aria-label="Totales">
+    <div class="card p-5">
+        <p class="text-sm text-neutral-600">Estado</p>
+        <p class="mt-3">{{ estado_badge(presupuesto.status) }}</p>
+        <p class="mt-2 text-sm text-neutral-500">
+            {{ "Precios vigentes de las recetas" if presupuesto.es_editable else "Precios congelados" }}
+        </p>
+    </div>
+    <div class="card p-5">
+        <p class="text-sm text-neutral-600">Costo directo</p>
+        <p class="mt-3 text-2xl font-extrabold text-sefel-black">{{ presupuesto.total_cotizado | clp }}</p>
+        <p class="mt-2 text-sm text-neutral-500">{{ items | length }} APU</p>
+    </div>
+    <div class="card p-5">
+        <p class="text-sm text-neutral-600">Costos indirectos (GG)</p>
+        <p class="mt-3 text-2xl font-extrabold text-sefel-black">{{ presupuesto.costo_indirecto | clp }}</p>
+        <p class="mt-2 text-sm text-neutral-500">{{ "%g" | format(presupuesto.pct_gastos_generales) }} % del costo directo</p>
+    </div>
+    <div class="card p-5">
+        <p class="text-sm text-neutral-600">Monto final (con IVA)</p>
+        <p class="mt-3 text-2xl font-extrabold text-sefel-black">{{ presupuesto.monto_final | clp }}</p>
+        <p class="mt-2 text-sm">
+            <a href="/presupuestos/{{ presupuesto.id_presupuesto }}/porcentajes" class="font-semibold text-sefel-red hover:underline">Porcentajes y totales</a>
+        </p>
+    </div>
+</section>
+
+{% if presupuesto.es_editable %}
+<section class="card mt-8 p-6">
+    <h2 class="text-lg font-bold text-sefel-black">Agregar APU</h2>
+    {% if error %}
+    <div class="mt-4 rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-700" role="alert">
+        {{ error }}
+    </div>
+    {% endif %}
+
+    <form method="post" action="/presupuestos/{{ presupuesto.id_presupuesto }}/items" class="mt-4 space-y-6"
+          x-data="{ cantidad: {{ (datos.cantidad if datos else '1') | tojson }} }">
+
+        {# 1) Buscador de APU #}
+        <div>
+            <label for="buscar-apu" class="label">APU (receta)</label>
+            <input
+                id="buscar-apu"
+                type="search"
+                name="q"
+                placeholder="Buscar por código o nombre…"
+                autocomplete="off"
+                class="field w-full"
+                @keydown.enter.prevent
+                hx-get="/api/apu/buscar"
+                hx-trigger="input changed delay:300ms, search, focus once"
+                hx-target="#resultados-apu"
+                hx-swap="innerHTML"
+            >
+            <div id="resultados-apu" class="mt-2"></div>
+        </div>
+
+        {# 2) Ficha del APU elegido (unidad y valor de la receta, solo lectura) #}
+        <div id="campos-apu">
+            {% if apu %}{% include "partials/apu/autocompletar_campos.html" %}{% endif %}
+        </div>
+
+        {# 3) Cantidad y descripción #}
+        <div class="grid grid-cols-1 gap-5 sm:grid-cols-3">
+            <div>
+                <label for="cantidad" class="label">Cantidad</label>
+                <input id="cantidad" name="cantidad" type="number" min="0.0001" step="any" required
+                       x-model="cantidad" class="field w-full">
+            </div>
+            <div class="sm:col-span-2">
+                <label for="descripcion" class="label">Descripción <span class="font-normal text-neutral-500">(opcional)</span></label>
+                <input id="descripcion" name="descripcion" maxlength="500"
+                       value="{{ datos.descripcion if datos else '' }}" class="field w-full"
+                       placeholder="Ej. Sector A, segundo piso">
+            </div>
+        </div>
+
+        <div class="flex justify-end gap-3 border-t border-gray-100 pt-5">
+            <a href="/presupuestos" class="btn btn-outline">Cancelar</a>
+            <button type="submit" class="btn btn-primary">{{ icono("mas") }} Agregar al presupuesto</button>
+        </div>
+    </form>
+</section>
+{% else %}
+<section class="card mt-8 p-5 text-sm text-neutral-600">
+    {{ icono("candado", "inline size-4") }}
+    Este presupuesto está <strong>{{ presupuesto.etiqueta_estado }}</strong>: sus APU, cantidades y precios están congelados.
+    {% if presupuesto.tiene_seguimiento %}
+    Registra los costos reales en <a href="/seguimiento/{{ presupuesto.id_presupuesto }}" class="font-semibold text-sefel-red hover:underline">Seguimiento</a>.
+    {% endif %}
+</section>
+{% endif %}
+
+{# APU del presupuesto #}
+<section class="card mt-8 overflow-hidden">
+    <div class="flex flex-wrap items-center justify-between gap-4 p-5">
+        <h2 class="text-lg font-bold text-sefel-black">APU del presupuesto</h2>
+        <span class="text-sm">Costo directo: <strong>{{ presupuesto.total_cotizado | clp }}</strong></span>
+    </div>
+    <div class="relative overflow-x-auto">
+        <table class="w-full min-w-[64rem] text-left">
+            <thead class="border-y border-gray-100 bg-gray-50">
+                <tr>
+                    <th class="th">APU</th>
+                    <th class="th">Categoría</th>
+                    <th class="th">Unidad</th>
+                    <th class="th text-right">Cantidad</th>
+                    <th class="th text-right">Valor unitario (APU)</th>
+                    <th class="th text-right">Subtotal</th>
+                    <th class="th"><span class="sr-only">Acciones</span></th>
+                </tr>
+            </thead>
+            <tbody class="divide-y divide-gray-100">
+                {% for item, item_apu in items %}
+                <tr id="item-{{ item.id }}" class="hover:bg-gray-50/70">
+                    <td class="td">
+                        <span class="font-semibold text-sefel-black">{{ item_apu.code }}</span>
+                        <span class="block text-sm text-neutral-500">{{ item_apu.name }}</span>
+                        {% if item.descripcion %}<span class="block text-xs text-neutral-500">{{ item.descripcion }}</span>{% endif %}
+                    </td>
+                    <td class="td text-neutral-700">{{ item_apu.category or "—" }}</td>
+                    <td class="td text-neutral-500">{{ item.unit }}</td>
+                    <td class="td text-right">
+                        {% if presupuesto.es_editable %}
+                        <input form="editar-item-{{ item.id }}" name="cantidad" type="number" min="0.0001" step="any" required
+                               value="{{ item.cantidad | cantidad_input }}" class="field w-28 text-right" aria-label="Cantidad">
+                        {% else %}
+                        {{ item.cantidad | cantidad }}
+                        {% endif %}
+                    </td>
+                    <td class="td whitespace-nowrap text-right text-neutral-700">{{ item.estimated_unit_cost | clp }}</td>
+                    <td class="td whitespace-nowrap text-right font-bold text-sefel-black">{{ item.subtotal | clp }}</td>
+                    <td class="td text-right">
+                        {% if presupuesto.es_editable %}
+                        <div class="flex items-center justify-end gap-3">
+                            <form id="editar-item-{{ item.id }}" method="post"
+                                  action="/presupuestos/{{ presupuesto.id_presupuesto }}/items/{{ item.id }}">
+                                <button type="submit" class="btn btn-outline">Guardar</button>
+                            </form>
+                            <form method="post" action="/presupuestos/{{ presupuesto.id_presupuesto }}/items/{{ item.id }}/eliminar"
+                                  onsubmit="return confirm('¿Quitar {{ item_apu.code }} del presupuesto?')">
+                                <button type="submit" class="text-neutral-500 hover:text-sefel-red"
+                                        aria-label="Quitar {{ item_apu.code }}" title="Quitar del presupuesto">
+                                    {{ icono("eliminar", "size-[18px]") }}
+                                </button>
+                            </form>
+                        </div>
+                        {% endif %}
+                    </td>
+                </tr>
+                {% else %}
+                <tr>
+                    <td colspan="7" class="td py-8 text-center text-neutral-500">
+                        Todavía no hay APU en este presupuesto.
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</section>
+{% endblock content %}

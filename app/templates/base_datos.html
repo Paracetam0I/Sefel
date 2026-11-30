@@ -1,0 +1,102 @@
+{#
+    base_datos.html — Base de Datos de recursos (GET /base-datos, routers/materiales.py).
+    EN SIMPLE: insumos (materiales, mano de obra, maquinaria, proveedores) con su
+      unidad y costo. Es la "lista de precios" con la que se arman los APU.
+    TÉCNICO:
+      - Alpine `modalAbierto` controla el modal; HTMX carga dentro (#modal-base-datos)
+        el formulario de /base-datos/nuevo o /base-datos/{id}/editar.
+      - Los filtros (categoría fija, texto, estado) hacen hx-get="/base-datos" y
+        reemplazan solo #contenido-base-datos.
+      - Tras guardar, el servidor responde la tabla con HX-Retarget y dispara
+        "cerrar-modal-base-datos".
+-#}
+{% extends "base.html" %}
+{% from "partials/ui.html" import icono, encabezado %}
+
+{% block title %}Base de Datos{% endblock title %}
+
+{% block content %}
+<div
+    x-data="{ modalAbierto: false }"
+    @abrir-modal-base-datos.window="modalAbierto = true"
+    @cerrar-modal-base-datos.window="modalAbierto = false; $refs.cuerpo.innerHTML = ''"
+    @keydown.escape.window="modalAbierto = false"
+>
+{% call encabezado("Base de Datos", "Recursos con su unidad y costo unitario. Los APU se arman con estos recursos.") %}
+    <button
+        type="button"
+        class="btn btn-primary"
+        hx-get="/base-datos/nuevo"
+        hx-include="#filtros-base-datos [name='categoria']"
+        hx-target="#modal-base-datos"
+        hx-swap="innerHTML"
+        @click="modalAbierto = true"
+    >
+        {{ icono("mas") }} Agregar recurso
+    </button>
+{% endcall %}
+
+<section class="card mt-8 overflow-hidden">
+    <form
+        id="filtros-base-datos"
+        method="get"
+        action="/base-datos"
+        class="flex flex-wrap items-center gap-3 p-5"
+        role="search"
+        hx-get="/base-datos"
+        hx-target="#contenido-base-datos"
+        hx-swap="innerHTML"
+    >
+        <div class="relative min-w-64 flex-1">
+            <span class="pointer-events-none absolute inset-y-0 left-3.5 flex items-center text-neutral-400">{{ icono("buscar") }}</span>
+            <input type="search" name="q" value="{{ q }}"
+                   placeholder="Buscar por código o nombre..." class="field w-full pl-10"
+                   hx-get="/base-datos" hx-target="#contenido-base-datos" hx-swap="innerHTML"
+                   hx-trigger="keyup changed delay:400ms, search" hx-include="closest form">
+        </div>
+
+        <select name="categoria" class="field select w-52" aria-label="Categoría"
+                hx-get="/base-datos" hx-target="#contenido-base-datos" hx-swap="innerHTML"
+                hx-trigger="change" hx-include="closest form">
+            <option value="">Categoría: Todas</option>
+            {% for clave, etiqueta in categorias.items() %}
+                <option value="{{ clave }}" {% if categoria == clave %}selected{% endif %}>{{ etiqueta }}</option>
+            {% endfor %}
+        </select>
+
+        <select name="estado" class="field select w-52" aria-label="Estado"
+                hx-get="/base-datos" hx-target="#contenido-base-datos" hx-swap="innerHTML"
+                hx-trigger="change" hx-include="closest form">
+            <option value="" {% if not estado %}selected{% endif %}>Estado: Todos</option>
+            <option value="activo" {% if estado == "activo" %}selected{% endif %}>Activo</option>
+            <option value="inactivo" {% if estado == "inactivo" %}selected{% endif %}>Inactivo</option>
+        </select>
+
+        <button type="submit" class="btn btn-outline">{{ icono("buscar") }} Filtrar</button>
+        {% if q or categoria or estado %}
+            <a href="/base-datos" class="btn btn-outline">Limpiar</a>
+        {% endif %}
+    </form>
+
+    <div id="contenido-base-datos">
+        {% include "partials/base_datos/tabla.html" %}
+    </div>
+</section>
+
+<div
+    x-show="modalAbierto"
+    x-cloak
+    x-transition.opacity
+    class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+    @click.self="modalAbierto = false"
+>
+    <section class="card w-full max-w-3xl max-h-[90vh] overflow-y-auto p-6">
+        <div class="mb-5 flex items-center justify-between">
+            <h2 class="text-xl font-bold text-sefel-black">Recurso</h2>
+            <button type="button" class="btn btn-outline" @click="modalAbierto = false" aria-label="Cerrar modal">Cerrar</button>
+        </div>
+        <div id="modal-base-datos" x-ref="cuerpo"></div>
+    </section>
+</div>
+</div>
+{% endblock content %}

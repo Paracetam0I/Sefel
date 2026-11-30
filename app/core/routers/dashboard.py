@@ -19,11 +19,13 @@ from fastapi import APIRouter, Depends, Request
 from sqlalchemy import func
 from sqlmodel import Session, select
 
+from app.core.calculos import costosApus
 from app.core.db import getSession
 from app.core.dependencies import CurrentUser
 from app.core.permisos import puede
 from app.models.apu import APU
 from app.models.auditoria import AuditoriaCuenta
+from app.models.material import Material
 from app.models.presupuesto import Presupuesto, StatusPresupuestos
 from app.models.user import User
 from app.templates import templates
@@ -54,15 +56,21 @@ def _resumenPresupuestos(session: Session) -> dict:
     por_estado = dict(session.exec(
         select(Presupuesto.status, func.count()).group_by(Presupuesto.status)
     ).all())
+    # "Activos" = aprobados + en ejecución (los que están en curso)
+    en_curso = (StatusPresupuestos.APPROVED, StatusPresupuestos.IN_PROGRESS)
     monto_activos = session.exec(
         select(func.coalesce(func.sum(Presupuesto.monto_total), 0))
-        .where(Presupuesto.status == StatusPresupuestos.ACTIVE)
+        .where(Presupuesto.status.in_(en_curso))
     ).one()
     return {
         "total": sum(por_estado.values()),
         "borradores": por_estado.get(StatusPresupuestos.DRAFT, 0),
-        "activos": por_estado.get(StatusPresupuestos.ACTIVE, 0),
-        "cerrados": por_estado.get(StatusPresupuestos.CLOSE, 0),
+        "aprobados": por_estado.get(StatusPresupuestos.APPROVED, 0),
+        "en_ejecucion": por_estado.get(StatusPresupuestos.IN_PROGRESS, 0),
+        "terminados": por_estado.get(StatusPresupuestos.FINISHED, 0),
+        # Claves antiguas (las usa dashboard.html)
+        "activos": sum(por_estado.get(e, 0) for e in en_curso),
+        "cerrados": por_estado.get(StatusPresupuestos.FINISHED, 0),
         "monto_activos": monto_activos,
         "ultimos": session.exec(
             select(Presupuesto)
@@ -75,15 +83,19 @@ def _resumenPresupuestos(session: Session) -> dict:
 def _resumenApu(session: Session) -> dict:
     """Totales de APU y los más recientes (por fecha de edición, o de creación si nunca se editó)."""
     desde = datetime.now(timezone.utc) - timedelta(days=DIAS_ACTUALIZADOS)
+    recientes = session.exec(
+        select(APU)
+        .order_by(func.coalesce(APU.updated_at, APU.created_at).desc())
+        .limit(ULTIMOS)
+    ).all()
     return {
         "total": _contar(session, APU),
         "activos": _contar(session, APU, APU.is_active.is_(True)),
         "actualizados": _contar(session, APU, APU.updated_at >= desde),
-        "recientes": session.exec(
-            select(APU)
-            .order_by(func.coalesce(APU.updated_at, APU.created_at).desc())
-            .limit(ULTIMOS)
-        ).all(),
+        "recursos": _contar(session, Material, Material.is_active.is_(True)),
+        "recientes": recientes,
+        # Costo de la receta de cada APU reciente
+        "costos": costosApus(session, [a.id for a in recientes]),
     }
 
 

@@ -5,7 +5,7 @@
       sefelDescargarPdf() (base.html), que en escritorio guarda vía Python.
 -#}
 {# Selector para exportar un presupuesto a PDF (se carga en el modal de presupuestos) #}
-{% set etiquetas = {"DRAFT": "Borrador", "ACTIVE": "Activo", "CLOSE": "Cerrado"} %}
+{% set etiquetas = ETIQUETAS_ESTADO %}
 <div class="space-y-5"
      x-data="{ id: '{{ presupuestos[0].id_presupuesto if presupuestos else '' }}' }">
     <div>

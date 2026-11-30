@@ -16,9 +16,12 @@ from app.core.validaciones import (
     validarTexto,
 )
 from app.models.apu import APU, APUValidacion
+from app.models.cliente import validarNombreCliente
+from app.models.material import MaterialValidacion
 from app.models.presupuesto import Presupuesto, PresupuestoValidacion
 from app.models.user import User, UserRole
 from scripts.seed_apus import SEED_APUS
+from scripts.seed_materiales import SEED_MATERIALES
 from scripts.seed_presupuestos import SEED_PRESUPUESTOS
 
 HTMX = {"HX-Request": "true"}
@@ -48,17 +51,16 @@ def nuevoPresupuesto(session, code="PRE-001", **cambios):
 
 def datosPresupuesto(**cambios):
     datos = {
-        "code": "PRE-NUEVO", "client_name": "Inmobiliaria Maule S.A.",
+        "client_name": "Inmobiliaria Maule S.A.", "id_cliente": "",
         "estimate_income": "1000", "start_date": "2026-03-01", "end_date": "2026-06-30",
-        "description": "Remodelación de baños, edificio central", "status": "DRAFT",
+        "description": "Remodelación de baños, edificio central",
     }
     datos.update(cambios)
     return datos
 
 
 def datosApu(**cambios):
-    datos = {"code": "OG_01-A", "name": "Hormigón H25", "unit": "m3",
-             "category": "Obra gruesa", "unit_cost": "1000"}
+    datos = {"code": "OG_01-A", "name": "Hormigón H25", "unit": "m3", "category": "Obra gruesa"}
     datos.update(cambios)
     return datos
 
@@ -87,18 +89,23 @@ def test_viewer_ve_porcentajes_como_texto_sin_controles(client, session, user):
     ("POST", "/presupuestos/{id}"),
     ("POST", "/presupuestos/{id}/estado"),
     ("POST", "/presupuestos/{id}/porcentajes"),
+    ("POST", "/presupuestos/{id}/eliminar"),
     ("POST", "/presupuestos/{id}/items"),
     ("POST", "/presupuestos/{id}/items/1"),
+    ("POST", "/presupuestos/{id}/items/1/eliminar"),
+    ("POST", "/seguimiento/{id}/items/1"),
     ("GET", "/presupuestos/nuevo"),
     ("GET", "/presupuestos/{id}/editar"),
+    ("GET", "/presupuestos/{id}/items"),
     ("GET", "/presupuestos/{id}/items/nuevo"),
+    ("GET", "/api/clientes/buscar"),
 ])
 def test_viewer_recibe_403_en_toda_escritura(client, session, user, metodo, ruta):
     p = nuevoPresupuesto(session)
     loginComo(client, session, UserRole.VIEWER)
     respuesta = client.request(
         metodo, ruta.format(id=p.id_presupuesto),
-        data={"pct_iva": "50", "nuevo_estado": "ACTIVE"}, headers=HTMX,
+        data={"pct_iva": "50", "nuevo_estado": "APPROVED", "valor_real": "1"}, headers=HTMX,
     )
     assert respuesta.status_code == 403
     assert respuesta.json() == {"detail": "Sin permiso"}
@@ -111,7 +118,8 @@ def test_viewer_recibe_403_en_toda_escritura(client, session, user, metodo, ruta
 
 def test_usuarios_aparece_al_final_del_sidebar(logged_in_client):
     html = logged_in_client.get("/dashboard").text
-    posiciones = [html.index(f'href="{r}"') for r in ("/dashboard", "/apu", "/presupuestos", "/admin/users")]
+    rutas = ("/dashboard", "/base-datos", "/apu", "/presupuestos", "/seguimiento", "/admin/users")
+    posiciones = [html.index(f'href="{r}"') for r in rutas]
     assert posiciones == sorted(posiciones)
 
 
@@ -179,29 +187,25 @@ def test_escritorio_permite_descargas_en_webview():
 # A.4 · Listado al instante
 # ==========================================
 
-def test_apu_creado_aparece_primero_y_resaltado_aunque_haya_muchos(logged_in_client, session):
-    for i in range(15):
-        session.add(APU(code=f"A-{i:02d}", name="x", unit="m", unit_cost=1, real_unit_cost=1))
-    session.commit()
-
-    respuesta = logged_in_client.post("/apu", data=datosApu(code="ZZ-NUEVO"), headers=HTMX)
-    assert respuesta.headers["HX-Retarget"] == "#contenido-apu"
-    fila = re.search(r'<tr id="apu-\d+" class="([^"]*)"[^>]*>\s*<td[^>]*>\s*ZZ-NUEVO', respuesta.text)
-    assert fila and "fila-nueva" in fila.group(1)
-    assert respuesta.text.index("ZZ-NUEVO") < respuesta.text.index("A-14")   # lo más nuevo arriba
-
-
-def test_apu_editado_se_muestra_en_su_pagina(logged_in_client, session):
-    viejo = APU(code="VIEJO-1", name="x", unit="m", unit_cost=1, real_unit_cost=1,
+def test_apu_editado_aparece_resaltado_y_en_su_pagina(logged_in_client, session):
+    viejo = APU(code="VIEJO-1", name="x", unit="m",
                 created_at=datetime(2026, 1, 1, tzinfo=timezone.utc))
     session.add(viejo)
     for i in range(12):
-        session.add(APU(code=f"N-{i:02d}", name="x", unit="m", unit_cost=1, real_unit_cost=1))
+        session.add(APU(code=f"N-{i:02d}", name="x", unit="m"))
     session.commit()
 
-    respuesta = logged_in_client.post(f"/apu/{viejo.id}", data=datosApu(code="VIEJO-1"), headers=HTMX)
-    assert "VIEJO-1" in respuesta.text                       # está en la página 2
-    assert 'aria-current="page">2<' in respuesta.text
+    respuesta = logged_in_client.post(f"/apu/{viejo.id}", data=datosApu(unit="m2"), headers=HTMX)
+    assert respuesta.headers["HX-Retarget"] == "#contenido-apu"
+    fila = re.search(r'<tr id="apu-\d+" class="([^"]*)"[^>]*>\s*<td[^>]*>\s*VIEJO-1', respuesta.text)
+    assert fila and "fila-nueva" in fila.group(1)
+    assert 'aria-current="page">2<' in respuesta.text       # está en la página 2
+
+
+def test_apu_creado_abre_su_receta(logged_in_client, session):
+    respuesta = logged_in_client.post("/apu", data=datosApu(code="ZZ-NUEVO"), headers=HTMX)
+    apu = session.exec(select(APU)).one()
+    assert respuesta.headers["HX-Redirect"] == f"/apu/{apu.id}"
 
 
 def test_presupuesto_creado_actualiza_lista_y_resumen(logged_in_client, session):
@@ -215,10 +219,11 @@ def test_presupuesto_creado_actualiza_lista_y_resumen(logged_in_client, session)
     # hizo la petición y HTMX descartaba el reemplazo del listado (causa de A.4)
     assert respuesta.headers["HX-Trigger-After-Settle"] == "cerrar-modal-presupuesto"
     assert "cerrar-modal-presupuesto" not in eventos(respuesta)
-    assert "PRE-NUEVO" in respuesta.text and "fila-nueva" in respuesta.text
+    codigo = session.exec(select(Presupuesto.code).where(Presupuesto.code.startswith("PRE-"))).one()
+    assert codigo in respuesta.text and "fila-nueva" in respuesta.text
     resumen = re.search(r'<section id="resumen-presupuestos"[^>]*hx-swap-oob="true"', respuesta.text)
     assert resumen, "las tarjetas de resumen deben viajar fuera de banda"
-    assert re.search(r"Presupuestos totales</p>\s*<p[^>]*>12<", respuesta.text)
+    assert "de 12 presupuestos" in respuesta.text
 
 
 def test_paginacion_de_presupuestos_navega(logged_in_client, session):
@@ -234,21 +239,29 @@ def test_paginacion_de_presupuestos_navega(logged_in_client, session):
 # ==========================================
 
 @pytest.mark.parametrize(("ruta", "datos", "mensaje"), [
-    ("/apu", datosApu(), "APU creado correctamente."),
-    ("/presupuestos", datosPresupuesto(), "Presupuesto creado correctamente."),
+    ("/base-datos", {"name": "Cemento", "category": "MATERIALES", "unit": "saco", "unit_cost": "1"},
+     "Recurso MAT-0001 creado correctamente."),
+    ("/presupuestos", datosPresupuesto(), "creado correctamente."),
 ])
 def test_notificacion_llega_en_la_misma_respuesta(logged_in_client, ruta, datos, mensaje):
     respuesta = logged_in_client.post(ruta, data=datos, headers=HTMX)
 
-    assert eventos(respuesta)["notificar"] == {"mensajes": [["success", mensaje]]}
+    [[categoria, texto]] = eventos(respuesta)["notificar"]["mensajes"]
+    assert categoria == "success" and texto.endswith(mensaje)
     # y ya no reaparece en la siguiente página
-    assert mensaje not in logged_in_client.get("/dashboard").text
+    assert texto not in logged_in_client.get("/dashboard").text
+
+
+def test_con_hx_redirect_el_mensaje_espera_a_la_pagina_siguiente(logged_in_client, session):
+    respuesta = logged_in_client.post("/apu", data=datosApu(), headers=HTMX)
+    assert "notificar" not in eventos(respuesta)
+    assert "APU OG_01-A creado." in logged_in_client.get(respuesta.headers["HX-Redirect"]).text
 
 
 def test_sin_htmx_el_mensaje_sigue_en_la_pagina_siguiente(logged_in_client):
     respuesta = logged_in_client.post("/apu", data=datosApu(), follow_redirects=False)
     assert respuesta.status_code == 303
-    assert "APU creado correctamente." in logged_in_client.get("/apu").text
+    assert "APU OG_01-A creado." in logged_in_client.get(respuesta.headers["location"]).text
 
 
 def test_base_tiene_el_contenedor_de_notificaciones(logged_in_client):
@@ -257,82 +270,36 @@ def test_base_tiene_el_contenedor_de_notificaciones(logged_in_client):
     assert 'document.addEventListener("notificar"' in html
 
 
-# B.1 · Fechas del periodo
+# B.1 · Fechas del periodo: ver tests/test_presupuestos_clientes.py
+# (año actual o siguiente)
 # ==========================================
-
-REGLAS_FECHAS = [
-    ({"start_date": ""}, "La fecha de inicio es obligatoria."),
-    ({"end_date": ""}, "La fecha de término es obligatoria."),
-    ({"start_date": "2025-12-31"}, "La fecha de inicio no puede ser anterior al 01/01/2026."),
-    ({"end_date": "2026-02-28"}, "La fecha de término no puede ser anterior a la fecha de inicio."),
-    ({"end_date": "2501-01-01"}, "La fecha de término no puede ser posterior al 31/12/2500."),
-]
-
-
-@pytest.mark.parametrize(("cambios", "mensaje"), REGLAS_FECHAS)
-def test_fechas_al_crear(logged_in_client, session, cambios, mensaje):
-    respuesta = logged_in_client.post("/presupuestos", data=datosPresupuesto(**cambios), headers=HTMX)
-    assert respuesta.status_code == 200
-    assert mensaje in respuesta.text
-    assert "HX-Retarget" not in respuesta.headers        # el error queda en el modal
-    assert session.exec(select(Presupuesto)).first() is None
-
-
-@pytest.mark.parametrize(("cambios", "mensaje"), REGLAS_FECHAS)
-def test_fechas_al_editar(logged_in_client, session, cambios, mensaje):
-    p = nuevoPresupuesto(session)
-    respuesta = logged_in_client.post(
-        f"/presupuestos/{p.id_presupuesto}",
-        data=datosPresupuesto(code="PRE-001", **cambios), headers=HTMX,
-    )
-    assert mensaje in respuesta.text
-    session.refresh(p)
-    assert p.start_date == datetime(2026, 3, 1) and p.end_date == datetime(2026, 4, 1)
-
-
-@pytest.mark.parametrize(("inicio", "termino"), [
-    ("2026-01-01", "2026-01-01"),     # mismo día y límite inferior
-    ("2026-05-10", "2500-12-31"),     # límite superior
-])
-def test_fechas_validas_en_los_limites(logged_in_client, session, inicio, termino):
-    respuesta = logged_in_client.post(
-        "/presupuestos", data=datosPresupuesto(start_date=inicio, end_date=termino), headers=HTMX,
-    )
-    assert respuesta.headers.get("HX-Retarget") == "#contenido-presupuesto"
-    assert session.exec(select(Presupuesto)).one().code == "PRE-NUEVO"
-
 
 def test_formulario_limita_las_fechas(logged_in_client):
     html = logged_in_client.get("/presupuestos/nuevo", headers=HTMX).text
-    assert 'min="2026-01-01"' in html and 'max="2500-12-31"' in html
+    assert 'min="2026-01-01"' in html and 'max="2027-12-31"' in html
     assert ":min=\"inicio ||" in html                    # el término sigue al inicio
 
 
 # B.2, B.5, B.6 · Caracteres
 # ==========================================
 
-@pytest.mark.parametrize("valor", ["PRE@1", "PRE#1", "P.1", "P/1", "P 1;", "P(1)", "P'1", "P<1>"])
-@pytest.mark.parametrize("ruta", ["crear", "editar"])
-def test_codigo_de_presupuesto_rechaza_simbolos(logged_in_client, session, valor, ruta):
-    p = nuevoPresupuesto(session)
-    url = "/presupuestos" if ruta == "crear" else f"/presupuestos/{p.id_presupuesto}"
-    respuesta = logged_in_client.post(url, data=datosPresupuesto(code=valor), headers=HTMX)
-    assert "El código tiene caracteres no permitidos" in respuesta.text
+@pytest.mark.parametrize("valor", ["ACME $", "Obra #2", "Obra; urgente", "Obra (fase 1)", "Obra!"])
+def test_nombre_rechaza_simbolos_al_crear(logged_in_client, session, valor):
+    respuesta = logged_in_client.post("/presupuestos", data=datosPresupuesto(description=valor), headers=HTMX)
+    assert "El nombre tiene caracteres no permitidos" in respuesta.text
 
 
-@pytest.mark.parametrize(("campo", "etiqueta"), [("client_name", "El cliente"), ("description", "El nombre")])
 @pytest.mark.parametrize("valor", ["ACME $", "Obra #2", "Obra; urgente", "Obra (fase 1)", "Obra!"])
 @pytest.mark.parametrize("ruta", ["crear", "editar"])
-def test_cliente_y_nombre_rechazan_simbolos(logged_in_client, session, campo, etiqueta, valor, ruta):
+def test_cliente_rechaza_simbolos(logged_in_client, session, valor, ruta):
     p = nuevoPresupuesto(session)
     url = "/presupuestos" if ruta == "crear" else f"/presupuestos/{p.id_presupuesto}"
-    datos = datosPresupuesto(**{campo: valor}, **({"code": "PRE-001"} if ruta == "editar" else {}))
-    respuesta = logged_in_client.post(url, data=datos, headers=HTMX)
-    assert f"{etiqueta} tiene caracteres no permitidos" in respuesta.text
+    respuesta = logged_in_client.post(url, data=datosPresupuesto(client_name=valor), headers=HTMX)
+    assert "El cliente tiene caracteres no permitidos" in respuesta.text
 
 
 def test_presupuesto_acepta_tildes_enie_guiones_puntos_y_comas(logged_in_client, session):
-    datos = datosPresupuesto(code="PRE_2026-ÑOÑO", client_name="Constructora Ñuble Ltda.",
+    datos = datosPresupuesto(client_name="Constructora Ñuble Ltda.",
                              description="Ampliación de oficinas, etapa 2")
     respuesta = logged_in_client.post("/presupuestos", data=datos, headers=HTMX)
     assert respuesta.headers.get("HX-Retarget") == "#contenido-presupuesto"
@@ -341,14 +308,18 @@ def test_presupuesto_acepta_tildes_enie_guiones_puntos_y_comas(logged_in_client,
 
 @pytest.mark.parametrize(("campo", "etiqueta"), [("code", "El código"), ("name", "El nombre"), ("category", "La categoría")])
 @pytest.mark.parametrize("valor", ["A.1", "A,1", "A@1", "A/B", "e=10", "A&B"])
-@pytest.mark.parametrize("ruta", ["crear", "editar"])
-def test_apu_rechaza_simbolos(logged_in_client, session, campo, etiqueta, valor, ruta):
-    apu = APU(code="EXISTE", name="x", unit="m", unit_cost=1, real_unit_cost=1)
+def test_apu_rechaza_simbolos_al_crear(logged_in_client, session, campo, etiqueta, valor):
+    respuesta = logged_in_client.post("/apu", data=datosApu(**{campo: valor}), headers=HTMX)
+    assert f"{etiqueta} tiene caracteres no permitidos" in respuesta.text
+
+
+@pytest.mark.parametrize("valor", ["A.1", "A@1", "e=10"])
+def test_apu_rechaza_simbolos_en_categoria_al_editar(logged_in_client, session, valor):
+    apu = APU(code="EXISTE", name="x", unit="m")
     session.add(apu)
     session.commit()
-    url = "/apu" if ruta == "crear" else f"/apu/{apu.id}"
-    respuesta = logged_in_client.post(url, data=datosApu(**{campo: valor}), headers=HTMX)
-    assert f"{etiqueta} tiene caracteres no permitidos" in respuesta.text
+    respuesta = logged_in_client.post(f"/apu/{apu.id}", data=datosApu(category=valor), headers=HTMX)
+    assert "La categoría tiene caracteres no permitidos" in respuesta.text
 
 
 def test_apu_acepta_tildes_enie_y_guiones(logged_in_client, session):
@@ -356,7 +327,7 @@ def test_apu_acepta_tildes_enie_y_guiones(logged_in_client, session):
         "/apu", data=datosApu(code="ÑU_01-b", name="Excavación año 2026", category="Movimiento de tierra"),
         headers=HTMX,
     )
-    assert respuesta.headers.get("HX-Retarget") == "#contenido-apu"
+    assert "HX-Redirect" in respuesta.headers
     assert session.exec(select(APU)).one().code == "ÑU_01-B"     # códigos siempre en mayúsculas
 
 
@@ -367,7 +338,7 @@ def test_tildes_escritas_como_dos_caracteres_se_normalizan():
 def test_formularios_usan_el_patron_central(logged_in_client):
     presupuesto = logged_in_client.get("/presupuestos/nuevo", headers=HTMX).text
     apu = logged_in_client.get("/apu/nuevo", headers=HTMX).text
-    assert presupuesto.count(f'pattern="{PATRON_HTML_TEXTO}"') == 1                # código
+    assert presupuesto.count(f'pattern="{PATRON_HTML_TEXTO}"') == 0                # el código lo asigna el sistema
     assert presupuesto.count(f'pattern="{PATRON_HTML_TEXTO_PUNTUACION}"') == 2     # cliente y nombre
     assert apu.count(f'pattern="{PATRON_HTML_TEXTO}"') == 3                        # código, nombre, categoría
 
@@ -382,7 +353,7 @@ def test_columna_y_campo_se_llaman_nombre(logged_in_client, session):
     assert '<th class="th">Presupuesto</th>' not in lista
 
     formulario = logged_in_client.get("/presupuestos/nuevo", headers=HTMX).text
-    assert ">Nombre</span>" in formulario and "Descripción" not in formulario
+    assert ">Nombre</label>" in formulario and "Descripción" not in formulario
 
     vacio = logged_in_client.post("/presupuestos", data=datosPresupuesto(description=" "), headers=HTMX)
     assert "El nombre es obligatorio" in vacio.text
@@ -392,9 +363,13 @@ def test_columna_y_campo_se_llaman_nombre(logged_in_client, session):
 # ==========================================
 
 def test_las_seeds_cumplen_las_validaciones():
+    for m in SEED_MATERIALES:
+        MaterialValidacion(name=m.name, category=m.category, unit=m.unit, unit_cost=m.unit_cost)
+    nombres = {m.name for m in SEED_MATERIALES}
     for a in SEED_APUS:
-        APUValidacion(code=a.code, name=a.name, unit=a.unit, category=a.category,
-                      unit_cost=a.unit_cost, real_unit_cost=a.real_unit_cost)
+        APUValidacion(code=a.code, name=a.name, unit=a.unit, category=a.category)
+        assert a.receta and all(nombre in nombres and cantidad > 0 for nombre, cantidad in a.receta)
     for p in SEED_PRESUPUESTOS:
-        PresupuestoValidacion(code=p.code, client_name=p.client_name, estimate_income=p.estimate_income,
-                              start_date=p.start_date, end_date=p.end_date, description=p.description)
+        validarNombreCliente(p.client_name)
+        PresupuestoValidacion(estimate_income=p.estimate_income, start_date=p.start_date,
+                              end_date=p.end_date, description=p.description)

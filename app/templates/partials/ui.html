@@ -15,6 +15,10 @@
     "porcentaje": '<line x1="19" x2="5" y1="5" y2="19"/><circle cx="6.5" cy="6.5" r="2.5"/><circle cx="17.5" cy="17.5" r="2.5"/>',
     "anterior":  '<path d="m15 18-6-6 6-6"/>',
     "siguiente": '<path d="m9 18 6-6-6-6"/>',
+    "eliminar":  '<path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>',
+    "receta":    '<path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><rect width="8" height="4" x="8" y="2" rx="1"/><path d="M9 12h6"/><path d="M9 16h6"/>',
+    "seguimiento": '<path d="M3 3v16a2 2 0 0 0 2 2h16"/><path d="m19 9-5 5-4-4-3 3"/>',
+    "candado":   '<rect width="18" height="11" x="3" y="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>',
 } %}
 
 {% macro icono(nombre, clase="size-4") -%}
@@ -79,3 +83,14 @@
     <span class="absolute left-0.5 top-0.5 size-5 rounded-full bg-white shadow transition-transform peer-checked:translate-x-5"></span>
 </label>
 {% endmacro %}
+
+{# Badge de estado del presupuesto: {{ estado_badge(p.status) }} #}
+{% macro estado_badge(estado) -%}
+{%- set valor = estado.value if estado.value is defined else estado -%}
+<span class="badge badge-{{ valor | lower }}">{{ valor | estado_label }}</span>
+{%- endmacro %}
+
+{# Saldo con color: verde si sobra, rojo si hay sobrecosto #}
+{% macro saldo(valor) -%}
+<span class="{{ 'text-red-700' if valor < 0 else 'text-green-700' if valor > 0 else 'text-neutral-500' }} font-semibold">{{ valor | clp }}</span>
+{%- endmacro %}

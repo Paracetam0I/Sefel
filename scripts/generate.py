@@ -21,6 +21,9 @@ from app.core.db import crearArchivoBD, engine
 from app.models.apu import APU, APUValidacion
 from app.models.user import User, Presupuesto, UserRole
 from app.models.detalle_presupuesto import DetallePresupuesto
+from app.models.material import Material  # noqa: F401
+from app.models.detalle_apu import DetalleAPU  # noqa: F401
+from app.models.cliente import Cliente  # noqa: F401
 from app.models.auditoria import AuditoriaCuenta
 
 

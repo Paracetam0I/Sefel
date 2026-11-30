@@ -1,0 +1,82 @@
+{#
+    partials/base_datos/formulario.html — Crear o editar un recurso (fragmento del modal).
+    - Crear: categoría (lista fija), nombre, unidad, costo y descripción. El código lo asigna el sistema.
+    - Editar: código, nombre y categoría bloqueados (solo lectura); cambian unidad, costo y descripción.
+    `material` puede ser None, un Material o un dict con lo escrito (tras un error).
+-#}
+{% from "partials/ui.html" import icono %}
+{% set editar = modo == "editar" %}
+{% set m = material or {} %}
+{% set cat_actual = (m.category.value if m.category is defined and m.category.value is defined else m.category) if m else "" %}
+
+{% if error %}
+<div class="mb-5 rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-700" role="alert">{{ error }}</div>
+{% endif %}
+
+<form method="post"
+      action="{{ '/base-datos/' ~ m.id if editar else '/base-datos' }}"
+      hx-post="{{ '/base-datos/' ~ m.id if editar else '/base-datos' }}"
+      hx-target="#modal-base-datos" hx-swap="innerHTML">
+    <div class="grid grid-cols-1 gap-5 sm:grid-cols-2">
+
+        {% if editar %}
+        <div>
+            <span class="label">Código</span>
+            <p class="field flex w-full items-center gap-2 bg-gray-50 text-neutral-500">{{ icono("candado") }} {{ m.code }}</p>
+        </div>
+        <div>
+            <span class="label">Categoría</span>
+            <p class="field flex w-full items-center gap-2 bg-gray-50 text-neutral-500">{{ icono("candado") }} {{ cat_actual | categoria_label }}</p>
+        </div>
+        <div class="sm:col-span-2">
+            <span class="label">Nombre</span>
+            <p class="field flex w-full items-center gap-2 bg-gray-50 text-neutral-500">{{ icono("candado") }} {{ m.name }}</p>
+            <p class="mt-1 text-xs text-neutral-500">El código, el nombre y la categoría no se pueden modificar una vez creado el recurso.</p>
+        </div>
+        {% else %}
+        <div>
+            <label for="category" class="label">Categoría</label>
+            <select id="category" name="category" required class="field select w-full">
+                <option value="" disabled {% if not cat_actual %}selected{% endif %}>Selecciona…</option>
+                {% for clave, etiqueta in categorias.items() %}
+                <option value="{{ clave }}" {% if cat_actual == clave %}selected{% endif %}>{{ etiqueta }}</option>
+                {% endfor %}
+            </select>
+            <p class="mt-1 text-xs text-neutral-500">El código (MAT-0001, RH-0001…) se asigna solo según la categoría.</p>
+        </div>
+        <div>
+            <label for="name" class="label">Nombre</label>
+            <input id="name" name="name" type="text" value="{{ m.name or '' }}" maxlength="150" required
+                   pattern="{{ REGLAS_HTML.texto_puntuacion.patron }}" title="{{ REGLAS_HTML.texto_puntuacion.ayuda }}"
+                   class="field w-full" placeholder="Ej. Cemento especial saco 25 kg">
+            <p class="mt-1 text-xs text-neutral-500">No se puede repetir dentro de la misma categoría.</p>
+        </div>
+        {% endif %}
+
+        <div>
+            <label for="unit" class="label">Unidad</label>
+            <input id="unit" name="unit" type="text" value="{{ m.unit or '' }}" maxlength="30" required
+                   class="field w-full" placeholder="Ej. saco, m3, hh, día">
+        </div>
+
+        <div>
+            <label for="unit_cost" class="label">Costo unitario (CLP)</label>
+            <input id="unit_cost" name="unit_cost" type="number" min="0" step="1" required
+                   value="{{ m.unit_cost if m.unit_cost is defined and m.unit_cost is not none else '' }}"
+                   class="field w-full">
+            {% if editar %}
+            <p class="mt-1 text-xs text-neutral-500">Al cambiarlo se recalculan los presupuestos en elaboración que lo usan. Los aprobados no cambian.</p>
+            {% endif %}
+        </div>
+
+        <div class="sm:col-span-2">
+            <label for="description" class="label">Descripción</label>
+            <textarea id="description" name="description" rows="3" class="field w-full">{{ m.description or '' }}</textarea>
+        </div>
+    </div>
+
+    <div class="mt-6 flex justify-end gap-3 border-t border-gray-100 pt-5">
+        <button type="button" class="btn btn-outline" @click="$dispatch('cerrar-modal-base-datos')">Cancelar</button>
+        <button type="submit" class="btn btn-primary">{{ "Guardar cambios" if editar else "Guardar recurso" }}</button>
+    </div>
+</form>

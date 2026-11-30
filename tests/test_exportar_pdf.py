@@ -8,7 +8,9 @@ from app.core.calculos import recalcularPresupuesto
 from app.core.pdf_presupuesto import datosCotizacion, generarPdfCotizacion
 from app.core.security import hashPassword
 from app.models.apu import APU
+from app.models.detalle_apu import DetalleAPU
 from app.models.detalle_presupuesto import DetallePresupuesto
+from app.models.material import CategoriaRecurso, Material
 from app.models.presupuesto import Presupuesto
 from app.models.user import User, UserRole
 
@@ -25,15 +27,16 @@ def presupuesto(session, user):
     session.commit()
     session.refresh(p)
 
-    apu = APU(code="A-1", name="Radier G-20", unit="m2", unit_cost=45000, real_unit_cost=49620)
-    session.add(apu)
+    apu = APU(code="A-1", name="Radier G-20", unit="m2")
+    material = Material(code="M-1", name="Radier", category=CategoriaRecurso.MATERIALES, unit="m2", unit_cost=49620)
+    session.add_all([apu, material])
     session.commit()
-    session.refresh(apu)
+    session.add(DetalleAPU(id_apu=apu.id, id_material=material.id, cantidad=1))   # receta: $ 49.620 / m2
+    session.commit()
 
     detalle = DetallePresupuesto(
         id_presupuesto=p.id_presupuesto, id_apu=apu.id, unit="m2", cantidad=280,
-        estimated_unit_cost=45000, subtotal=280 * 45000,
-        real_unit_cost=49620, real_subtotal=280 * 49620,
+        estimated_unit_cost=0, subtotal=0,   # recalcularPresupuesto toma el valor de la receta
     )
     session.add(detalle)
     session.flush()
@@ -52,7 +55,7 @@ def test_datos_de_la_cotizacion(session, presupuesto):
 
     item = datos["items"][0]
     assert (item["descripcion"], item["unidad"], item["cantidad"]) == ("RADIER G-20", "M2", 280)
-    assert (item["valor_unitario"], item["valor_total"]) == (49620, 13_893_600)   # costo real
+    assert (item["valor_unitario"], item["valor_total"]) == (49620, 13_893_600)   # valor del APU
 
     t = datos["totales"]
     assert t["costo_directo"] == 13_893_600

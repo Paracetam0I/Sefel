@@ -18,10 +18,19 @@ import sys
 
 from fastapi.templating import Jinja2Templates
 from app.core.flash import getFlashedMessages
-from app.core.formato import etiquetaRol, formatearClp, formatearFecha, iniciales
+from app.core.formato import (
+    etiquetaRol,
+    formatearCantidad,
+    formatearCantidadInput,
+    formatearClp,
+    formatearFecha,
+    iniciales,
+)
 from app.core.config import INACTIVIDAD_MAXIMA_SEGUNDOS
 from app.core.permisos import puede
 from app.core.validaciones import REGLAS_HTML
+from app.models.material import ETIQUETAS_CATEGORIA, etiquetaCategoria
+from app.models.presupuesto import ETIQUETAS_ESTADO, etiquetaEstado
 
 def getBaseDir() -> str:
     """Carpeta base donde buscar las plantillas (desarrollo o .exe)."""
@@ -47,3 +56,9 @@ templates.env.filters["clp"] = formatearClp        # 1500 -> "$ 1.500"
 templates.env.filters["fecha"] = formatearFecha    # datetime -> "26/11/2026"
 templates.env.filters["rol_label"] = etiquetaRol   # "ADMIN" -> "Administrador"
 templates.env.filters["iniciales"] = iniciales     # "Ana Pérez" -> "AP"
+templates.env.filters["cantidad"] = formatearCantidad              # 1234.5 -> "1.234,5"
+templates.env.filters["cantidad_input"] = formatearCantidadInput   # 1234.5 -> "1234.5"
+templates.env.filters["estado_label"] = etiquetaEstado             # "APPROVED" -> "Aprobado"
+templates.env.filters["categoria_label"] = etiquetaCategoria       # "RECURSO_HUMANO" -> "Recurso humano"
+templates.env.globals["ETIQUETAS_ESTADO"] = ETIQUETAS_ESTADO
+templates.env.globals["ETIQUETAS_CATEGORIA"] = ETIQUETAS_CATEGORIA
