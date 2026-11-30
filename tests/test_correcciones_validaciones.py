@@ -255,13 +255,13 @@ def test_notificacion_llega_en_la_misma_respuesta(logged_in_client, ruta, datos,
 def test_con_hx_redirect_el_mensaje_espera_a_la_pagina_siguiente(logged_in_client, session):
     respuesta = logged_in_client.post("/apu", data=datosApu(), headers=HTMX)
     assert "notificar" not in eventos(respuesta)
-    assert "APU OG_01-A creado." in logged_in_client.get(respuesta.headers["HX-Redirect"]).text
+    assert "APU APU-0001 creado." in logged_in_client.get(respuesta.headers["HX-Redirect"]).text
 
 
 def test_sin_htmx_el_mensaje_sigue_en_la_pagina_siguiente(logged_in_client):
     respuesta = logged_in_client.post("/apu", data=datosApu(), follow_redirects=False)
     assert respuesta.status_code == 303
-    assert "APU OG_01-A creado." in logged_in_client.get(respuesta.headers["location"]).text
+    assert "APU APU-0001 creado." in logged_in_client.get(respuesta.headers["location"]).text
 
 
 def test_base_tiene_el_contenedor_de_notificaciones(logged_in_client):
@@ -306,7 +306,7 @@ def test_presupuesto_acepta_tildes_enie_guiones_puntos_y_comas(logged_in_client,
     assert session.exec(select(Presupuesto)).one().client_name == "Constructora Ñuble Ltda."
 
 
-@pytest.mark.parametrize(("campo", "etiqueta"), [("code", "El código"), ("name", "El nombre"), ("category", "La categoría")])
+@pytest.mark.parametrize(("campo", "etiqueta"), [("name", "El nombre"), ("category", "La categoría")])
 @pytest.mark.parametrize("valor", ["A.1", "A,1", "A@1", "A/B", "e=10", "A&B"])
 def test_apu_rechaza_simbolos_al_crear(logged_in_client, session, campo, etiqueta, valor):
     respuesta = logged_in_client.post("/apu", data=datosApu(**{campo: valor}), headers=HTMX)
@@ -328,7 +328,8 @@ def test_apu_acepta_tildes_enie_y_guiones(logged_in_client, session):
         headers=HTMX,
     )
     assert "HX-Redirect" in respuesta.headers
-    assert session.exec(select(APU)).one().code == "ÑU_01-B"     # códigos siempre en mayúsculas
+    apu = session.exec(select(APU)).one()
+    assert (apu.code, apu.name) == ("APU-0001", "Excavación año 2026")   # código automático
 
 
 def test_tildes_escritas_como_dos_caracteres_se_normalizan():
@@ -340,7 +341,8 @@ def test_formularios_usan_el_patron_central(logged_in_client):
     apu = logged_in_client.get("/apu/nuevo", headers=HTMX).text
     assert presupuesto.count(f'pattern="{PATRON_HTML_TEXTO}"') == 0                # el código lo asigna el sistema
     assert presupuesto.count(f'pattern="{PATRON_HTML_TEXTO_PUNTUACION}"') == 2     # cliente y nombre
-    assert apu.count(f'pattern="{PATRON_HTML_TEXTO}"') == 3                        # código, nombre, categoría
+    # nombre y categoría nueva (pop-up "Otro…"); el código lo asigna el sistema
+    assert apu.count(f'pattern="{PATRON_HTML_TEXTO}"') == 2
 
 
 # B.4 · "Presupuesto"/"Descripción" -> "Nombre"

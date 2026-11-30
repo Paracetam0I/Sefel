@@ -193,7 +193,8 @@ def test_no_se_puede_borrar_un_recurso_usado_en_una_receta(bd_con_fk):
     s.add(DetalleAPU(id_apu=apu.id, id_material=material.id, cantidad=1))
     s.commit()
 
+    material_id = material.id          # leer el id ANTES de soltar los objetos de la sesión
     s.expunge_all()
     with pytest.raises(IntegrityError):
-        s.execute(Material.__table__.delete().where(Material.__table__.c.id == material.id))
+        s.execute(Material.__table__.delete().where(Material.__table__.c.id == material_id))
         s.commit()

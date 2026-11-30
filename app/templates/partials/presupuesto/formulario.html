@@ -8,6 +8,8 @@
         aparecen todos (con su RUT) para elegir el correcto.
       - Fechas: solo del año actual o del siguiente.
       - El estado no se elige aquí: se cambia desde el listado (Aprobar, etc.).
+      - Al editar, debajo aparecen los APU del presupuesto: se pueden agregar
+        (buscar en el catálogo + cantidad), cambiar de cantidad o quitar.
     TÉCNICO: Alpine guarda nombre, idCliente y crear; los resultados vienen de
       GET /api/clientes/buscar (partials/presupuesto/clientes.html), cuyos botones
       cambian esas variables. Los errores vuelven a este mismo modal; al guardar
@@ -27,7 +29,31 @@
           nombre: {{ (presupuesto.client_name or "") | tojson }},
           idCliente: {{ (presupuesto.id_cliente or "") | string | tojson }},
           crear: false,
-          abierto: false
+          abierto: false,
+          errores: { start_date: "", end_date: "" },
+          vista: { start_date: false, end_date: false },
+          validarFecha(el) {
+              el.setCustomValidity("");
+              const v = el.validity;
+              let msg = "";
+              if (v.valueMissing) msg = el.dataset.vacio;
+              else if (v.badInput || v.rangeOverflow) msg = el.dataset.rango;
+              else if (v.rangeUnderflow) {
+                  msg = (el.name === "end_date" && this.inicio && el.value >= this.$refs.inicio.min)
+                      ? "La fecha de término no puede ser anterior a la fecha de inicio."
+                      : el.dataset.rango;
+              }
+              el.setCustomValidity(msg);
+              this.errores[el.name] = msg;
+          },
+          init() {
+              this.$nextTick(() => {
+                  this.validarFecha(this.$refs.inicio);
+                  this.validarFecha(this.$refs.termino);
+              });
+              /* El mínimo del término sigue al inicio: al cambiar el inicio se revisa de nuevo */
+              this.$watch("inicio", () => this.$nextTick(() => this.validarFecha(this.$refs.termino)));
+          }
       }'
       class="space-y-4">
 
@@ -83,23 +109,56 @@
             <span class="text-sm font-medium">Ingreso estimado</span>
             <input type="number" name="estimate_income" value="{{ presupuesto.estimate_income }}" class="field w-full" required min="0">
         </label>
-        <label class="block">
-            <span class="text-sm font-medium">Inicio</span>
-            <input type="date" name="start_date" value="{{ presupuesto.start_date }}" class="field w-full" required
-                   {% if not editar %}min="{{ REGLAS_HTML.fecha_min }}" max="{{ REGLAS_HTML.fecha_max }}"{% endif %}
-                   x-model="inicio">
-        </label>
-        <label class="block">
-            <span class="text-sm font-medium">Término</span>
+        {#
+            Fechas: solo el año actual o el siguiente (mismo rango que valida el servidor).
+            - min/max limitan el calendario y lo que se puede escribir (un año de 5
+              dígitos o de otro periodo queda inválido).
+            - Al editar, el rango se amplía SOLO para incluir la fecha ya guardada:
+              un presupuesto de un año anterior se sigue pudiendo guardar sin cambiarla.
+            - validarFecha() reemplaza el aviso nativo del navegador (que muestra la
+              fecha en formato ISO o en otro idioma) por nuestro mensaje en dd/mm/aaaa,
+              y lo repite debajo del campo en rojo.
+        #}
+        {% set f_min, f_max = REGLAS_HTML.fecha_min, REGLAS_HTML.fecha_max %}
+        {% set min_inicio = [presupuesto.start_date, f_min] | min if editar and presupuesto.start_date else f_min %}
+        {% set max_inicio = [presupuesto.start_date, f_max] | max if editar and presupuesto.start_date else f_max %}
+        {% set max_termino = [presupuesto.end_date, f_max] | max if editar and presupuesto.end_date else f_max %}
+        {% set ayuda_fecha = "Entre el " ~ REGLAS_HTML.fecha_min_texto ~ " y el " ~ REGLAS_HTML.fecha_max_texto ~ " (año actual o siguiente)." %}
+
+        <div class="block">
+            <label for="start_date" class="text-sm font-medium">Inicio</label>
+            <input type="date" id="start_date" name="start_date" value="{{ presupuesto.start_date }}"
+                   class="field w-full" required
+                   min="{{ min_inicio }}" max="{{ max_inicio }}"
+                   data-rango="{{ REGLAS_HTML.fecha_inicio_mensaje }}"
+                   data-vacio="La fecha de inicio es obligatoria."
+                   x-model="inicio" x-ref="inicio"
+                   @input="validarFecha($el)" @change="validarFecha($el); vista.start_date = true"
+                   @blur="vista.start_date = true" @invalid="validarFecha($el); vista.start_date = true"
+                   :aria-invalid="!!(vista.start_date && errores.start_date)"
+                   aria-describedby="ayuda-start_date">
+            <p id="ayuda-start_date" class="mt-1 text-xs"
+               :class="vista.start_date && errores.start_date ? 'text-red-700' : 'text-neutral-500'"
+               x-text="vista.start_date && errores.start_date ? errores.start_date : {{ ayuda_fecha | tojson | forceescape }}">{{ ayuda_fecha }}</p>
+        </div>
+        <div class="block">
+            <label for="end_date" class="text-sm font-medium">Término</label>
             {# El término no puede ser anterior al inicio: su mínimo sigue a la fecha de inicio #}
-            <input type="date" name="end_date" value="{{ presupuesto.end_date }}" class="field w-full" required
-                   :min="inicio || '{{ REGLAS_HTML.fecha_min }}'"
-                   {% if not editar %}max="{{ REGLAS_HTML.fecha_max }}"{% endif %}>
-        </label>
+            <input type="date" id="end_date" name="end_date" value="{{ presupuesto.end_date }}"
+                   class="field w-full" required
+                   :min="inicio || '{{ min_inicio }}'" max="{{ max_termino }}"
+                   data-rango="{{ REGLAS_HTML.fecha_termino_mensaje }}"
+                   data-vacio="La fecha de término es obligatoria."
+                   x-ref="termino"
+                   @input="validarFecha($el)" @change="validarFecha($el); vista.end_date = true"
+                   @blur="vista.end_date = true" @invalid="validarFecha($el); vista.end_date = true"
+                   :aria-invalid="!!(vista.end_date && errores.end_date)"
+                   aria-describedby="ayuda-end_date">
+            <p id="ayuda-end_date" class="mt-1 text-xs"
+               :class="vista.end_date && errores.end_date ? 'text-red-700' : 'text-neutral-500'"
+               x-text="vista.end_date && errores.end_date ? errores.end_date : {{ ayuda_fecha | tojson | forceescape }}">{{ ayuda_fecha }}</p>
+        </div>
     </div>
-    <p class="-mt-2 text-xs text-neutral-500">
-        Las fechas deben estar entre el {{ REGLAS_HTML.fecha_min | replace("-", "/") }} y el {{ REGLAS_HTML.fecha_max | replace("-", "/") }} (año actual o siguiente).
-    </p>
 
     <div class="block">
         <label for="description" class="text-sm font-medium">Nombre</label>
@@ -121,3 +180,18 @@
         </button>
     </div>
 </form>
+
+{#
+    Al editar: APU del presupuesto (agregar, cambiar cantidad, quitar) con HTMX.
+    Va FUERA del <form> de arriba (no se pueden anidar formularios) y cada
+    cambio se guarda al instante, sin depender de "Guardar cambios".
+    `items_ctx` viene de routers/items.contextoItems (vista "modal").
+#}
+{% if items_ctx %}
+<div class="mt-6 border-t border-gray-100 pt-6">
+    {% with presupuesto=items_ctx.presupuesto, items=items_ctx["items"], vista="modal",
+            datos=none, apu=none, costo_apu=none, error=none, aviso=none, oob_totales=false %}
+        {% include "partials/presupuesto/items.html" %}
+    {% endwith %}
+</div>
+{% endif %}

@@ -131,9 +131,12 @@ def test_editar_cantidad_recalcula(logged_in_client, session, presupuesto, apu):
 
 def test_quitar_item_recalcula(logged_in_client, session, presupuesto, apu):
     item = agregarItem(session, presupuesto, apu, 2)
-    logged_in_client.post(url(presupuesto, f"/{item.id}/eliminar"))
-    session.refresh(presupuesto)
-    assert session.get(DetallePresupuesto, item.id) is None
+    item_id = item.id
+    logged_in_client.post(url(presupuesto, f"/{item_id}/eliminar"))
+    # La app borra con su propia sesión: se descarta la copia en memoria de esta
+    # sesión de prueba (si no, session.get devolvería el ítem sin consultar la BD)
+    session.expire_all()
+    assert session.get(DetallePresupuesto, item_id) is None
     assert presupuesto.total_cotizado == 0
 
 

@@ -1,9 +1,10 @@
 """Validación de los formularios de APU (crear y editar)."""
 import pytest
 from pydantic import ValidationError
+from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, create_engine
 
-from app.core.routers.apu import _codigoExistente, _mensajeError
+from app.core.routers.apu import _mensajeError
 from app.models.apu import APU, APUEdicionValidacion, APUValidacion
 
 
@@ -28,8 +29,11 @@ def error(modelo, datos) -> str:
     return _mensajeError(exc.value)
 
 
-def test_codigo_es_opcional_al_crear():
-    assert APUValidacion.model_validate(datos_validos(code=" ")).code is None
+def test_crear_ignora_el_codigo_escrito_a_mano():
+    # El código lo asigna siempre el sistema (APU-0001...): el formulario no lo trae
+    datos = APUValidacion.model_validate(datos_validos(code="MANUAL-1"))
+    assert not hasattr(datos, "code")
+    assert "code" not in datos.model_dump()
 
 
 def test_nombre_obligatorio():
@@ -43,7 +47,6 @@ def test_unidad_obligatoria():
 @pytest.mark.parametrize(
     ("campo", "valor", "mensaje"),
     [
-        ("code", "A" * 51, "El código no puede superar los 50 caracteres."),
         ("name", "A" * 151, "El nombre no puede superar los 150 caracteres."),
         ("unit", "A" * 31, "La unidad no puede superar los 30 caracteres."),
         ("category", "A" * 101, "La categoría no puede superar los 100 caracteres."),
@@ -53,9 +56,9 @@ def test_longitud_maxima(campo, valor, mensaje):
     assert error(APUValidacion, datos_validos(**{campo: valor})) == mensaje
 
 
-def test_elimina_espacios_y_pasa_codigo_a_mayusculas():
-    datos = APUValidacion.model_validate(datos_validos(code=" apu-001 ", name=" Excavación ", unit=" m3 "))
-    assert (datos.code, datos.name, datos.unit) == ("APU-001", "Excavación", "m3")
+def test_elimina_espacios():
+    datos = APUValidacion.model_validate(datos_validos(name=" Excavación ", unit=" m3 "))
+    assert (datos.name, datos.unit) == ("Excavación", "m3")
 
 
 def test_edicion_no_acepta_codigo_ni_nombre():
@@ -64,7 +67,9 @@ def test_edicion_no_acepta_codigo_ni_nombre():
 
 
 def test_codigo_duplicado_sin_distinguir_mayusculas(session):
-    session.add(APU(code="APU-001", name="Excavación", unit="m3"))
+    # El índice único sigue protegiendo los códigos (también los automáticos)
+    session.add(APU(code="APU-0001", name="Excavación", unit="m3"))
     session.commit()
-    assert _codigoExistente(session, "apu-001") is True
-    assert _codigoExistente(session, "APU-002") is False
+    session.add(APU(code="apu-0001", name="Otra", unit="m3"))
+    with pytest.raises(IntegrityError):
+        session.commit()

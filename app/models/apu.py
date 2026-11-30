@@ -10,13 +10,14 @@ EN SIMPLE
 
     Reglas:
       - El código y el nombre NO se cambian después de crear el APU.
-      - Si al crear se deja el código vacío, el sistema asigna el siguiente
-        correlativo (APU-0001, APU-0002...).
+      - El código lo asigna SIEMPRE el sistema al crear: el siguiente
+        correlativo APU-0001, APU-0002... (nadie lo escribe a mano).
+      - La categoría se elige de una lista (ver categoria_apu.py).
       - No se borra: se desactiva (presupuestos antiguos lo referencian).
 
 TÉCNICO
-    - APUValidacion: formulario de creación (código opcional, nombre, unidad,
-      categoría, descripción).
+    - APUValidacion: formulario de creación (nombre, unidad, categoría,
+      descripción). No tiene `code`: si el formulario lo envía, se ignora.
     - APUEdicionValidacion: formulario de edición (sin código ni nombre).
     - APU (table=True): tabla "apu". Código único sin distinguir mayúsculas
       (índice sobre lower(code)). Relación 1..N con DetalleAPU con cascade
@@ -32,7 +33,7 @@ from sqlalchemy import Index, column, func
 from sqlmodel import Field, SQLModel, Relationship
 from pydantic import field_validator
 
-from app.core.validaciones import validarCodigo, validarTexto
+from app.core.validaciones import validarTexto
 
 if TYPE_CHECKING:
     from app.models.detalle_apu import DetalleAPU
@@ -60,21 +61,12 @@ def _limpiarDescripcion(valor: str | None) -> str | None:
 class APUValidacion(SQLModel):
     """Valida y limpia el formulario de CREACIÓN de un APU.
 
-    code puede venir vacío: el router asigna el siguiente correlativo.
+    Sin `code`: lo asigna el router (codigos.siguienteCodigoApu) al guardar.
     """
-    code: str | None = Field(default=None, max_length=50)
     name: str = Field(max_length=150)
     unit: str = Field(max_length=30)
     category: str | None = Field(default=None, max_length=100)
     description: str | None = None
-
-    @field_validator("code")
-    @classmethod
-    def validar_codigo(cls, valor: str | None) -> str | None:
-        valor = (valor or "").strip()
-        if not valor:
-            return None                 # se autoasigna
-        return validarCodigo(valor)     # siempre en mayúsculas
 
     @field_validator("name")
     @classmethod

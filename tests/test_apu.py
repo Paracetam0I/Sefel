@@ -16,7 +16,8 @@ DATOS_APU = {
 def test_crear_apu_abre_su_receta(logged_in_client, session):
     response = logged_in_client.post("/apu", data=DATOS_APU, follow_redirects=False)
 
-    apu = session.exec(select(APU).where(APU.code == "APU-001")).one()
+    apu = session.exec(select(APU)).one()
+    assert apu.code == "APU-0001"                 # asignado por el sistema
     assert response.status_code == 303
     assert response.headers["location"] == f"/apu/{apu.id}"
     assert apu.name == "Hormigón H25"
@@ -30,10 +31,24 @@ def test_crear_apu_con_htmx_redirige_a_la_receta(logged_in_client, session):
     assert response.headers["HX-Redirect"] == f"/apu/{apu.id}"
 
 
-def test_codigo_vacio_se_asigna_correlativo(logged_in_client, session):
+def test_codigo_se_asigna_correlativo_e_ignora_el_escrito(logged_in_client, session):
     logged_in_client.post("/apu", data={**DATOS_APU, "code": ""}, headers=HTMX)
-    logged_in_client.post("/apu", data={**DATOS_APU, "code": " ", "name": "Otro"}, headers=HTMX)
+    # Aunque alguien envíe un código a mano, el sistema asigna el siguiente
+    logged_in_client.post("/apu", data={**DATOS_APU, "code": "MANUAL", "name": "Otro"}, headers=HTMX)
     assert sorted(session.exec(select(APU.code)).all()) == ["APU-0001", "APU-0002"]
+
+
+def test_correlativo_sigue_al_mayor_existente(logged_in_client, session):
+    crearApu(session, code="APU-0007")
+    crearApu(session, code="OG-001")              # códigos antiguos con otro formato se ignoran
+    logged_in_client.post("/apu", data=DATOS_APU, headers=HTMX)
+    assert session.exec(select(APU).where(APU.name == DATOS_APU["name"])).one().code == "APU-0008"
+
+
+def test_formulario_de_creacion_no_pide_codigo(logged_in_client):
+    html = logged_in_client.get("/apu/nuevo", headers=HTMX).text
+    assert 'name="code"' not in html
+    assert "Se asigna al guardar" in html
 
 
 def test_editar_no_cambia_codigo_ni_nombre(logged_in_client, session):
@@ -58,11 +73,12 @@ def test_formulario_de_edicion_muestra_codigo_y_nombre_bloqueados(logged_in_clie
     assert "no se pueden modificar" in html
 
 
-def test_rechazar_codigo_duplicado_al_crear(logged_in_client, session):
-    crearApu(session, code="APU-001")
-    response = logged_in_client.post("/apu", data={**DATOS_APU, "code": "apu-001"})
-    assert response.status_code == 400
-    assert "Ya existe un APU" in response.text
+def test_codigo_ya_usado_no_bloquea_la_creacion(logged_in_client, session):
+    # Antes un código repetido escrito a mano daba error; ahora se ignora y se asigna otro
+    crearApu(session, code="APU-0001")
+    response = logged_in_client.post("/apu", data={**DATOS_APU, "code": "apu-0001"}, follow_redirects=False)
+    assert response.status_code == 303
+    assert sorted(session.exec(select(APU.code)).all()) == ["APU-0001", "APU-0002"]
 
 
 def test_rechazar_nombre_vacio(logged_in_client):

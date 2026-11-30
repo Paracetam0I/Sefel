@@ -28,14 +28,14 @@ def test_validar_codigo_convierte_a_mayusculas(entrada, esperado):
     assert validarCodigo(entrada) == esperado
 
 
-def test_apu_se_guarda_en_mayusculas_y_no_cambia_al_editar(logged_in_client, session):
+def test_codigo_de_apu_lo_asigna_el_sistema_y_no_cambia_al_editar(logged_in_client, session):
     logged_in_client.post("/apu", data=datosApu(), headers=HTMX)
     apu = session.exec(select(APU)).one()
-    assert apu.code == "OG_01-A"
+    assert apu.code == "APU-0001"         # el "og_01-a" enviado se ignora
 
     logged_in_client.post(f"/apu/{apu.id}", data=datosApu(code="og_01-b"), headers=HTMX)
     session.refresh(apu)
-    assert apu.code == "OG_01-A"          # el código ya no se modifica
+    assert apu.code == "APU-0001"         # el código ya no se modifica
 
 
 def test_codigo_de_presupuesto_lo_asigna_el_sistema(logged_in_client, session):
@@ -48,17 +48,6 @@ def test_codigo_de_presupuesto_lo_asigna_el_sistema(logged_in_client, session):
     )
     codigo = session.exec(select(Presupuesto.code)).one()
     assert codigo == f"PRE-{date.today().year}-001"
-
-
-def test_minusculas_no_esquivan_el_control_de_duplicados(logged_in_client, session):
-    logged_in_client.post("/apu", data=datosApu(code="DUP-1"), headers=HTMX)
-    respuesta = logged_in_client.post("/apu", data=datosApu(code="dup-1"), headers=HTMX)
-    assert "Ya existe un APU con ese código." in respuesta.text
-    assert len(session.exec(select(APU)).all()) == 1
-
-
-def test_formulario_de_apu_muestra_el_codigo_en_mayusculas(logged_in_client):
-    assert 'class="field w-full uppercase"' in logged_in_client.get("/apu/nuevo", headers=HTMX).text
 
 
 def test_migracion_pasa_a_mayusculas_los_codigos_existentes(bd_temporal):  # noqa: F811

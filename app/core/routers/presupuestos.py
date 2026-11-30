@@ -43,12 +43,13 @@ from fastapi.responses import RedirectResponse, Response
 from pydantic import ValidationError
 from sqlmodel import Session, select
 
+from app.core.routers.items import contextoItems
 from app.core.calculos import recalcularPresupuesto, totalesPorCategoria
 from app.core.codigos import conGuardadoReintentando, siguienteCodigoPresupuesto
 from app.core.db import getSession
 from app.core.pdf_presupuesto import generarPdfPresupuesto, nombreArchivo
 from app.core.routers.clientes import resolverCliente
-from app.core.validaciones import mensajeDe, normalizarTexto
+from app.core.validaciones import mensajeDe, normalizarTexto, textoRangoFechas
 from app.core.dependencies import CurrentUser, requireRoles
 from app.core.permisos import (
     ROLES_PRESUPUESTOS_LECTURA,
@@ -173,7 +174,9 @@ def _mensajeError(exc: ValidationError) -> str:
             return "El ingreso estimado debe ser un número entero."
         return "El ingreso estimado no puede ser negativo."
     if campo in ("start_date", "end_date"):
-        return "La fecha ingresada no es válida."
+        # Fecha imposible de leer (p. ej. un año de 5 dígitos): se explica el rango
+        etiqueta = "La fecha de inicio" if campo == "start_date" else "La fecha de término"
+        return f"{etiqueta} no es válida: debe estar {textoRangoFechas()}."
     if campo == "description":
         if tipo in ("value_error", "string_too_short"):
             return "El nombre es obligatorio y no puede estar vacío."
@@ -199,12 +202,25 @@ def _renderFormulario(
     modo: str,
     error: str | None = None,
     status_code: int = 200,
+    session: Session | None = None,
 ):
     """Formulario de presupuesto (fragmento para modal o página completa).
 
     `presupuesto` puede ser None (crear), un Presupuesto (editar) o un dict
     con lo escrito (tras un error); siempre se convierte a dict.
+    Al editar (con `session`), agrega el panel de APU del presupuesto
+    (`items_ctx`, ver items.contextoItems): buscar, agregar, cambiar y quitar.
     """
+    items_ctx = None
+    if modo == "editar" and session is not None:
+        id_presupuesto = (
+            presupuesto.get("id_presupuesto") if isinstance(presupuesto, dict)
+            else presupuesto.id_presupuesto
+        )
+        objeto = session.get(Presupuesto, id_presupuesto) if id_presupuesto else None
+        if objeto is not None:
+            items_ctx = contextoItems(session, objeto, "modal")
+
     if presupuesto is None:
         presupuesto = _formularioVacio()
     elif not isinstance(presupuesto, dict):
@@ -222,6 +238,7 @@ def _renderFormulario(
             "presupuesto": presupuesto,
             "modo": modo,
             "error": error,
+            "items_ctx": items_ctx,
         },
     )
 
@@ -435,7 +452,7 @@ def mostrarEdicion(
     if presupuesto is None:
         flash(request, "El presupuesto solicitado no existe.", "error")
         return RedirectResponse(LISTA_URL, status_code=303)
-    return _renderFormulario(request, usuario, presupuesto, "editar")
+    return _renderFormulario(request, usuario, presupuesto, "editar", session=session)
 
 
 @router.post("/presupuestos/{presupuesto_id}")
@@ -481,7 +498,7 @@ def actualizar(
             }},
         ).model_dump()
     except ValidationError as exc:
-        return _renderFormulario(request, usuario, escrito, "editar", _mensajeError(exc), estado_error)
+        return _renderFormulario(request, usuario, escrito, "editar", _mensajeError(exc), estado_error, session)
 
     if presupuesto.es_editable and (client_name.strip() or id_cliente.strip()):
         # Cambia si se eligió otro cliente, se escribió otro nombre o se pidió crear uno
@@ -496,7 +513,7 @@ def actualizar(
                 crear=crear_cliente == "1", rut=cliente_rut,
             )
             if error:
-                return _renderFormulario(request, usuario, escrito, "editar", error, estado_error)
+                return _renderFormulario(request, usuario, escrito, "editar", error, estado_error, session)
             presupuesto.cliente = cliente
             presupuesto.client_name = cliente.name
 

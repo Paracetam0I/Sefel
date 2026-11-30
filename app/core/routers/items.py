@@ -22,6 +22,14 @@ TÉCNICO
       POST /presupuestos/{id}/items/{item_id}/eliminar  quitar ítem
     Flujo al guardar: validar -> crear DetallePresupuesto -> flush ->
     recalcularPresupuesto (toma el costo vigente de la receta) -> commit.
+
+    Dos modos de respuesta para agregar/cambiar/quitar:
+      - HTMX (detalle o modal "Editar presupuesto"): devuelve solo el panel
+        partials/presupuesto/items.html ya actualizado (los errores también,
+        con 200 para que HTMX los muestre) y dispara "recargar-presupuestos"
+        para refrescar el listado de presupuestos que queda detrás del modal.
+      - Normal (sin JavaScript): redirección 303 al detalle, o la página con
+        el error (400).
 """
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import RedirectResponse
@@ -75,6 +83,55 @@ def _itemsDelPresupuesto(session: Session, presupuesto: Presupuesto) -> list:
         .where(DetallePresupuesto.id_presupuesto == presupuesto.id_presupuesto)
         .order_by(DetallePresupuesto.id)
     ).all()
+
+
+def _esHtmx(request: Request) -> bool:
+    return request.headers.get("HX-Request") == "true"
+
+
+def _vista(valor: str | None) -> str:
+    """Dónde está el panel: "modal" (Editar presupuesto) o "detalle" (página)."""
+    return "modal" if valor == "modal" else "detalle"
+
+
+def contextoItems(
+    session: Session,
+    presupuesto: Presupuesto,
+    vista: str = "detalle",
+    *,
+    datos: dict | None = None,
+    apu: APU | None = None,
+    error: str | None = None,
+    aviso: str | None = None,
+) -> dict:
+    """Variables que necesita partials/presupuesto/items.html.
+
+    Lo usa también routers/presupuestos.py para mostrar el panel en el modal de edición.
+    """
+    return {
+        "presupuesto": presupuesto,
+        "items": _itemsDelPresupuesto(session, presupuesto),
+        "vista": _vista(vista),
+        "datos": datos,
+        "apu": apu,
+        "costo_apu": costoApu(session, apu) if apu else None,
+        "error": error,
+        "aviso": aviso,
+    }
+
+
+def _renderPanel(request: Request, session: Session, presupuesto: Presupuesto, vista: str, **extra):
+    """Respuesta HTMX: el panel de ítems actualizado (+ totales del detalle, fuera de banda)."""
+    contexto = contextoItems(session, presupuesto, vista, **extra)
+    contexto["oob_totales"] = contexto["vista"] == "detalle"
+    respuesta = templates.TemplateResponse(
+        request=request,
+        name="partials/presupuesto/items.html",
+        context=contexto,
+    )
+    # El listado de presupuestos (si está en pantalla, detrás del modal) recalcula sus totales
+    respuesta.headers["HX-Trigger"] = "recargar-presupuestos"
+    return respuesta
 
 
 def _renderDetalle(
@@ -187,8 +244,11 @@ def crearItem(
     request: Request,
     usuario: CurrentUser,
     id_apu: str = Form(""),
-    cantidad: str = Form("1"),
+    # None (y no "1") por defecto: FastAPI cambia un campo vacío por su valor por
+    # defecto, y una cantidad borrada no debe guardarse como 1.
+    cantidad: str | None = Form(None),
     descripcion: str = Form(""),
+    vista: str = Form("detalle"),
     session: Session = Depends(getSession),
 ):
     """Agrega un APU al presupuesto y recalcula sus totales."""
@@ -197,7 +257,7 @@ def crearItem(
         flash(request, "El presupuesto solicitado no existe.", "error")
         return RedirectResponse(LISTA_URL, status_code=303)
 
-    datos = {"cantidad": cantidad, "descripcion": descripcion}
+    datos = {"cantidad": cantidad or "", "descripcion": descripcion}
 
     try:
         apu = session.get(APU, int(id_apu))
@@ -219,6 +279,8 @@ def crearItem(
         error = "La descripción no puede superar los 500 caracteres."
 
     if error:
+        if _esHtmx(request):
+            return _renderPanel(request, session, presupuesto, vista, datos=datos, apu=apu_valido, error=error)
         return _renderDetalle(
             request, usuario, presupuesto, session,
             datos=datos, apu=apu_valido, error=error, status_code=400,
@@ -239,7 +301,10 @@ def crearItem(
     recalcularPresupuesto(session, presupuesto)
     session.commit()
 
-    flash(request, f"APU {apu_valido.code} agregado al presupuesto.", "success")
+    mensaje = f"APU {apu_valido.code} agregado al presupuesto."
+    if _esHtmx(request):
+        return _renderPanel(request, session, presupuesto, vista, aviso=mensaje)
+    flash(request, mensaje, "success")
     return RedirectResponse(_detalleUrl(presupuesto.id_presupuesto), status_code=303)
 
 
@@ -258,8 +323,9 @@ def actualizarItem(
     item_id: int,
     request: Request,
     usuario: CurrentUser,
-    cantidad: str = Form(...),
+    cantidad: str | None = Form(None),
     descripcion: str | None = Form(None),
+    vista: str = Form("detalle"),
     session: Session = Depends(getSession),
 ):
     """Cambia la cantidad (y la descripción) de un ítem y recalcula el presupuesto."""
@@ -268,19 +334,18 @@ def actualizarItem(
         flash(request, "El presupuesto solicitado no existe.", "error")
         return RedirectResponse(LISTA_URL, status_code=303)
 
-    destino = _detalleUrl(presupuesto_id)
     item = _itemDelPresupuesto(session, presupuesto, item_id)
     cant = convertirCantidad(cantidad, CANTIDAD_MAXIMA)
 
+    error = None
     if item is None:
-        flash(request, "El ítem solicitado no existe.", "error")
-        return RedirectResponse(destino, status_code=303)
-    if not presupuesto.es_editable:
-        flash(request, _mensajeNoEditable(presupuesto), "error")
+        error = "El ítem solicitado no existe."
+    elif not presupuesto.es_editable:
+        error = _mensajeNoEditable(presupuesto)
     elif cant is None:
-        flash(request, MENSAJE_CANTIDAD, "error")
+        error = MENSAJE_CANTIDAD
     elif descripcion is not None and len(descripcion.strip()) > 500:
-        flash(request, "La descripción no puede superar los 500 caracteres.", "error")
+        error = "La descripción no puede superar los 500 caracteres."
     else:
         item.cantidad = cant
         if descripcion is not None:
@@ -289,9 +354,16 @@ def actualizarItem(
         session.flush()
         recalcularPresupuesto(session, presupuesto)
         session.commit()
-        flash(request, "Ítem actualizado correctamente.", "success")
 
-    return RedirectResponse(f"{destino}#item-{item_id}", status_code=303)
+    mensaje = "Ítem actualizado correctamente."
+    if _esHtmx(request):
+        return _renderPanel(
+            request, session, presupuesto, vista,
+            error=error, aviso=None if error else mensaje,
+        )
+    flash(request, error or mensaje, "error" if error else "success")
+    destino = _detalleUrl(presupuesto_id)
+    return RedirectResponse(destino if item is None else f"{destino}#item-{item_id}", status_code=303)
 
 
 @router.post("/presupuestos/{presupuesto_id}/items/{item_id}/eliminar")
@@ -300,23 +372,32 @@ def eliminarItem(
     item_id: int,
     request: Request,
     usuario: CurrentUser,
+    vista: str = Form("detalle"),
     session: Session = Depends(getSession),
 ):
+    """Quita un ítem del presupuesto (solo en elaboración) y recalcula los totales."""
     presupuesto = session.get(Presupuesto, presupuesto_id)
     if presupuesto is None:
         flash(request, "El presupuesto solicitado no existe.", "error")
         return RedirectResponse(LISTA_URL, status_code=303)
 
     item = _itemDelPresupuesto(session, presupuesto, item_id)
+    error = None
     if item is None:
-        flash(request, "El ítem solicitado no existe.", "error")
+        error = "El ítem solicitado no existe."
     elif not presupuesto.es_editable:
-        flash(request, _mensajeNoEditable(presupuesto), "error")
+        error = _mensajeNoEditable(presupuesto)
     else:
         session.delete(item)
         session.flush()
         recalcularPresupuesto(session, presupuesto)
         session.commit()
-        flash(request, "Ítem quitado del presupuesto.", "success")
 
+    mensaje = "Ítem quitado del presupuesto."
+    if _esHtmx(request):
+        return _renderPanel(
+            request, session, presupuesto, vista,
+            error=error, aviso=None if error else mensaje,
+        )
+    flash(request, error or mensaje, "error" if error else "success")
     return RedirectResponse(_detalleUrl(presupuesto_id), status_code=303)

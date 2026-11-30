@@ -11,6 +11,7 @@ from app.models.material import (
 )
 from app.models.apu import APU, APUEdicionValidacion, APUValidacion
 from app.models.detalle_apu import DetalleAPU
+from app.models.categoria_apu import CategoriaAPU
 from app.models.cliente import Cliente
 from app.models.user import User, UserRole
 from app.models.presupuesto import (
@@ -27,6 +28,7 @@ __all__ = [
     "CategoriaRecurso", "Material", "MaterialValidacion", "MaterialEdicionValidacion",
     "APU", "APUValidacion", "APUEdicionValidacion",
     "DetalleAPU",
+    "CategoriaAPU",
     "Cliente",
     "User", "UserRole",
     "Presupuesto", "PresupuestoValidacion", "PresupuestoEdicionValidacion",
