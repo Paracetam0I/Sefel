@@ -128,3 +128,8 @@
 .fila-nueva > td {
   animation: resaltar-fila 3s ease-out;
 }
+/* Mismo amarillo sutil para bloques que no son filas de tabla, p. ej. la ficha
+   del APU recién seleccionado al agregarlo a un presupuesto */
+.resaltado-nuevo {
+  animation: resaltar-fila 3s ease-out;
+}

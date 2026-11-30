@@ -176,6 +176,8 @@
         {% endif %}
     </div>
 
+    {# Al editar con el panel de APU, los botones van al FINAL del pop-up (abajo) #}
+    {% if not items_ctx %}
     <div class="flex justify-end gap-3 pt-2">
         <button type="button" class="btn btn-outline"
                 @click="$dispatch('cerrar-modal-presupuesto')">Cancelar</button>
@@ -183,6 +185,7 @@
             {{ "Guardar cambios" if editar else "Crear presupuesto" }}
         </button>
     </div>
+    {% endif %}
 </form>
 
 {#
@@ -197,5 +200,22 @@
             datos=none, apu=none, costo_apu=none, error=none, aviso=none, oob_totales=false %}
         {% include "partials/presupuesto/items.html" %}
     {% endwith %}
+</div>
+
+{#
+    Botones al final del pop-up, fijos abajo mientras se desplaza (sticky): no hay
+    que subir para guardar después de agregar APU. Están fuera del <form> y lo
+    envían con el atributo form="form-presupuesto". Si quedó un APU seleccionado
+    sin agregar, se pregunta antes de salir.
+#}
+<div class="sticky bottom-0 z-10 -mx-6 -mb-6 mt-6 flex flex-wrap items-center justify-end gap-3 border-t border-gray-200 bg-white px-6 py-4">
+    <p class="mr-auto text-xs text-neutral-500">Los APU se guardan al agregarlos. «Guardar cambios» guarda los datos y vuelve al listado.</p>
+    <button type="button" class="btn btn-outline"
+            @click="$dispatch('cerrar-modal-presupuesto')">Cancelar</button>
+    <button type="submit" form="form-presupuesto" class="btn btn-primary"
+            @click="if (document.querySelector('#campos-apu input[name=id_apu]')
+                        && !confirm('Seleccionaste un APU pero no lo agregaste. ¿Guardar los cambios sin agregarlo?')) $event.preventDefault()">
+        Guardar cambios
+    </button>
 </div>
 {% endif %}

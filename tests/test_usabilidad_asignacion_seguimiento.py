@@ -113,13 +113,46 @@ def test_panel_explica_como_seleccionar_un_apu(logged_in_client, presupuesto):
                 f"/presupuestos/{presupuesto.id_presupuesto}/editar"):
         html = logged_in_client.get(url, headers=HTMX if url.endswith("editar") else None).text
         assert "Selecciona un APU (Asignación de Materiales y Recursos) para agregarlo al presupuesto" in html
-        assert "Guardar y salir" in html
+    detalle = logged_in_client.get(f"/presupuestos/{presupuesto.id_presupuesto}/items").text
+    assert "Guardar y salir" in detalle
 
 
-def test_guardar_y_salir_en_el_modal_envia_el_formulario_del_presupuesto(logged_in_client, presupuesto):
+def test_en_el_modal_guardar_cambios_esta_al_final_del_popup(logged_in_client, presupuesto):
     html = logged_in_client.get(f"/presupuestos/{presupuesto.id_presupuesto}/editar", headers=HTMX).text
     assert 'id="form-presupuesto"' in html
-    assert 'form="form-presupuesto"' in html
+    # Un solo par de botones, DESPUÉS de la selección y la tabla de APU, fijo abajo (sticky)
+    assert html.count(">Cancelar</button>") == 1
+    assert html.count("Guardar cambios\n    </button>") == 1
+    assert "Guardar y salir" not in html
+    pie = html.index('form="form-presupuesto" class="btn btn-primary"')
+    assert pie > html.index("APU del presupuesto") > html.index("Selecciona un APU")
+    assert "sticky bottom-0" in html[html.rindex("<div", 0, pie):pie]
+
+
+def test_formulario_de_creacion_mantiene_sus_botones(logged_in_client):
+    html = logged_in_client.get("/presupuestos/nuevo", headers=HTMX).text
+    assert "Crear presupuesto" in html and "sticky bottom-0" not in html
+
+
+# Resaltado amarillo sutil (como una fila nueva)
+# ==========================================
+
+def test_apu_seleccionado_se_resalta(logged_in_client, apu_con_costo):
+    html = logged_in_client.get(f"/api/apu/{apu_con_costo.id}/autocompletar").text
+    assert 'class="resaltado-nuevo ' in html
+
+
+def test_apu_recien_agregado_se_resalta_en_la_tabla(logged_in_client, session, presupuesto, apu_con_costo):
+    r = logged_in_client.post(f"/presupuestos/{presupuesto.id_presupuesto}/items",
+                              data={"id_apu": str(apu_con_costo.id), "cantidad": "1", "vista": "modal"}, headers=HTMX)
+    item = session.exec(select(DetallePresupuesto)).one()
+    assert f'<tr id="item-{item.id}" class="hover:bg-gray-50/70 fila-nueva">' in r.text
+
+
+def test_css_compilado_incluye_el_resaltado():
+    from pathlib import Path
+    css = Path("app/static/css/output.css").read_text()
+    assert ".resaltado-nuevo{" in css and "resaltar-fila" in css
 
 
 def test_guardar_y_salir_sin_apu_vuelve_al_listado(logged_in_client, session, presupuesto):

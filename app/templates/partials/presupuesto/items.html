@@ -18,7 +18,8 @@
         con hx-swap-oob (oob_totales).
       - Sin JavaScript, los formularios hacen POST normal (action) y redirigen al detalle.
     Contexto: presupuesto (Presupuesto), items [(DetallePresupuesto, APU)], vista,
-      y opcionales datos, apu, costo_apu, error, aviso, oob_totales.
+      y opcionales datos, apu, costo_apu, error, aviso, oob_totales y
+      resaltar_item_id (fila recién agregada o cambiada: amarillo sutil unos segundos).
 -#}
 {% from "partials/ui.html" import icono %}
 {% set vista = vista or "detalle" %}
@@ -93,21 +94,17 @@
 
             <div class="flex flex-wrap items-center justify-end gap-3 border-t border-gray-100 pt-4">
                 <button type="submit" class="btn btn-primary">{{ icono("mas") }} 3. Agregar al presupuesto</button>
-                {% if compacto %}
-                {# Modal: envía el formulario del presupuesto (arriba), que guarda, cierra el modal y deja el listado #}
-                <button type="submit" form="form-presupuesto" class="btn btn-outline"
-                        @click="if (document.querySelector('#campos-apu input[name=id_apu]')
-                                    && !confirm('Seleccionaste un APU pero no lo agregaste. ¿Salir sin agregarlo?')) $event.preventDefault()">
-                    Guardar y salir
-                </button>
-                {% else %}
-                {# Detalle: si hay un APU seleccionado lo agrega; luego vuelve al listado #}
+                {% if not compacto %}
+                {# Detalle: si hay un APU seleccionado lo agrega; luego vuelve al listado.
+                   (En el modal "Editar" los botones de guardar están al final del pop-up.) #}
                 <button type="submit" name="salir" value="1" formnovalidate class="btn btn-outline">
                     Guardar y salir
                 </button>
                 {% endif %}
             </div>
+            {% if not compacto %}
             <p class="text-right text-xs text-neutral-500">«Guardar y salir» guarda los cambios y vuelve al listado de presupuestos.</p>
+            {% endif %}
         </form>
     </section>
     {% endif %}
@@ -139,7 +136,7 @@
                 </thead>
                 <tbody class="divide-y divide-gray-100">
                     {% for item, item_apu in items %}
-                    <tr id="item-{{ item.id }}" class="hover:bg-gray-50/70">
+                    <tr id="item-{{ item.id }}" class="hover:bg-gray-50/70 {{ 'fila-nueva' if item.id == resaltar_item_id else '' }}">
                         <td class="td">
                             <span class="font-semibold text-sefel-black">{{ item_apu.code }}</span>
                             <span class="block text-sm text-neutral-500">{{ item_apu.name }}</span>

@@ -7,7 +7,8 @@
 -#}
 <input type="hidden" name="id_apu" value="{{ apu.id }}">
 
-<div class="grid grid-cols-1 gap-5 rounded-lg border border-gray-200 bg-gray-50 p-4 sm:grid-cols-4">
+{# resaltado-nuevo: amarillo sutil unos segundos al elegir el APU (igual que una fila nueva) #}
+<div class="resaltado-nuevo grid grid-cols-1 gap-5 rounded-lg border border-gray-200 bg-gray-50 p-4 sm:grid-cols-4">
     <div class="sm:col-span-2">
         <span class="label">APU seleccionado</span>
         <p class="font-semibold text-sefel-black">{{ apu.code }} · {{ apu.name }}</p>

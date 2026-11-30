@@ -103,6 +103,7 @@ def contextoItems(
     apu: APU | None = None,
     error: str | None = None,
     aviso: str | None = None,
+    resaltar_item_id: int | None = None,
 ) -> dict:
     """Variables que necesita partials/presupuesto/items.html.
 
@@ -118,6 +119,7 @@ def contextoItems(
         "error": error,
         "aviso": aviso,
         "costos": resumenCostos(presupuesto),
+        "resaltar_item_id": resaltar_item_id,
     }
 
 
@@ -324,7 +326,7 @@ def crearItem(
     if salir:
         return _volverAlListado(request, f"{mensaje} Presupuesto {presupuesto.code} guardado.")
     if _esHtmx(request):
-        return _renderPanel(request, session, presupuesto, vista, aviso=mensaje)
+        return _renderPanel(request, session, presupuesto, vista, aviso=mensaje, resaltar_item_id=item.id)
     flash(request, mensaje, "success")
     return RedirectResponse(_detalleUrl(presupuesto.id_presupuesto), status_code=303)
 
@@ -381,6 +383,7 @@ def actualizarItem(
         return _renderPanel(
             request, session, presupuesto, vista,
             error=error, aviso=None if error else mensaje,
+            resaltar_item_id=None if error else item_id,
         )
     flash(request, error or mensaje, "error" if error else "success")
     destino = _detalleUrl(presupuesto_id)
