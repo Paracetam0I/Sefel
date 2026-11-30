@@ -31,12 +31,12 @@ def presupuesto(session, user):
     material = Material(code="M-1", name="Radier", category=CategoriaRecurso.MATERIALES, unit="m2", unit_cost=49620)
     session.add_all([apu, material])
     session.commit()
-    session.add(DetalleAPU(id_apu=apu.id, id_material=material.id, cantidad=1))   # receta: $ 49.620 / m2
+    session.add(DetalleAPU(id_apu=apu.id, id_material=material.id, cantidad=1))   # asignación de recursos: $ 49.620 / m2
     session.commit()
 
     detalle = DetallePresupuesto(
         id_presupuesto=p.id_presupuesto, id_apu=apu.id, unit="m2", cantidad=280,
-        estimated_unit_cost=0, subtotal=0,   # recalcularPresupuesto toma el valor de la receta
+        estimated_unit_cost=0, subtotal=0,   # recalcularPresupuesto toma el valor de la asignación de recursos
     )
     session.add(detalle)
     session.flush()
@@ -105,7 +105,16 @@ def test_selector_de_exportacion_lista_los_presupuestos(logged_in_client, presup
     )
     assert respuesta.status_code == 200
     assert "PRE-326" in respuesta.text
-    assert f"/presupuestos/{presupuesto.id_presupuesto}/pdf" in respuesta.text
+    assert f'<option value="{presupuesto.id_presupuesto}">' in respuesta.text
+    # Nada elegido de antemano: primero se selecciona el proyecto, luego se descarga
+    assert '<option value="" disabled selected>Selecciona un proyecto…</option>' in respuesta.text
+    assert "x-data=\"{ id: '', aviso: false }\"" in respuesta.text
+    assert "'/presupuestos/' + id + '/pdf'" in respuesta.text
+
+
+def test_pagina_explica_como_exportar(logged_in_client):
+    html = logged_in_client.get("/presupuestos").text
+    assert "Para exportar, primero haz clic en el botón «Exportar» y luego selecciona el proyecto." in html
 
 
 def test_boton_exportar_abre_el_selector(logged_in_client):

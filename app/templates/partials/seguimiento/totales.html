@@ -1,20 +1,35 @@
 {#
-    partials/seguimiento/totales.html — Tarjetas de totales del seguimiento de un presupuesto.
-    Con `totales_oob` viaja fuera de banda (hx-swap-oob) al guardar un valor real.
+    partials/seguimiento/totales.html — Tarjetas del seguimiento: costo estimado, real y diferencia.
+    `costos` = calculos.resumenCostos(presupuesto): {estimado, real, diferencia, avance, estado}.
+    Con `totales_oob` viaja fuera de banda (hx-swap-oob) al guardar un costo real.
 -#}
-{% from "partials/ui.html" import stat_card, estado_badge %}
+{% from "partials/ui.html" import estado_badge %}
 <section id="totales-seguimiento" class="mt-8 grid grid-cols-2 gap-5 lg:grid-cols-4" aria-label="Totales"
          {% if totales_oob %}hx-swap-oob="true"{% endif %}>
     <div class="card p-5">
         <p class="text-sm text-neutral-600">Estado</p>
         <p class="mt-3">{{ estado_badge(presupuesto.status) }}</p>
-        <p class="mt-2 text-sm text-neutral-500">Precios congelados</p>
+        <p class="mt-2 text-sm text-neutral-500">Costos estimados congelados al aprobar</p>
     </div>
-    {{ stat_card("Valor de los APU", presupuesto.total_cotizado | clp, "Costo directo presupuestado") }}
-    {{ stat_card("Valor real", presupuesto.total_real | clp, "Ingresado por SEFEL") }}
     <div class="card p-5">
-        <p class="text-sm text-neutral-600">Saldo</p>
-        <p class="mt-3 text-3xl font-extrabold tracking-tight {{ 'text-red-700' if presupuesto.saldo < 0 else 'text-sefel-black' }}">{{ presupuesto.saldo | clp }}</p>
-        <p class="mt-2 text-sm text-neutral-500">{{ "Sobrecosto: lo real supera a los APU" if presupuesto.saldo < 0 else "Valor APU − valor real" }}</p>
+        <p class="text-sm text-neutral-600">Costo estimado</p>
+        <p class="mt-3 text-3xl font-extrabold tracking-tight text-sefel-black">{{ costos.estimado | clp }}</p>
+        <p class="mt-2 text-sm text-neutral-500">Suma de los APU del presupuesto</p>
+    </div>
+    <div class="card p-5">
+        <p class="text-sm text-neutral-600">Costo real</p>
+        <p class="mt-3 text-3xl font-extrabold tracking-tight text-sefel-black">{{ costos.real | clp }}</p>
+        <p class="mt-2 text-sm text-neutral-500">
+            Ingresado por SEFEL{% if costos.avance is not none %} · {{ "%.1f" | format(costos.avance) | replace(".", ",") }} % del estimado{% endif %}
+        </p>
+    </div>
+    <div class="card p-5">
+        <p class="text-sm text-neutral-600">Diferencia</p>
+        <p class="mt-3 text-3xl font-extrabold tracking-tight {{ 'text-red-700' if costos.estado == 'sobrecosto' else 'text-green-700' if costos.estado == 'ahorro' else 'text-sefel-black' }}">{{ costos.diferencia | clp }}</p>
+        <p class="mt-2 text-sm text-neutral-500">
+            {% if costos.estado == "sobrecosto" %}Sobrecosto: lo real supera lo estimado
+            {% elif costos.estado == "ahorro" %}Ahorro: costo estimado − costo real
+            {% else %}Costo estimado − costo real{% endif %}
+        </p>
     </div>
 </section>

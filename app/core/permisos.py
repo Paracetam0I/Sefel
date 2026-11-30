@@ -4,7 +4,7 @@ EN SIMPLE
     Es la "lista de quién puede entrar a cada sala":
       - Usuarios ............ solo ADMIN.
       - Base de Datos ....... MATERIALS, BOTH, ADMIN (recursos y precios).
-      - APU (recetas) ....... MATERIALS, BOTH, ADMIN.
+      - APU (asignación de recursos) ....... MATERIALS, BOTH, ADMIN.
       - Presupuestos (ver) .. BUDGETS, BOTH, ADMIN y VIEWER.
       - Presupuestos (editar) BUDGETS, BOTH, ADMIN (VIEWER no).
       - Seguimiento (ver) ... igual que Presupuestos (ver).

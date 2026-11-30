@@ -30,7 +30,7 @@
                      "Total con IVA: " ~ (presupuestos.monto_activos | clp)) }}
     {% endif %}
     {% if apus %}
-        {{ stat_card("APU (recetas)", apus.total, apus.activos ~ " activos · " ~ apus.recursos ~ " recursos en la Base de Datos") }}
+        {{ stat_card("APU (asignación de recursos)", apus.total, apus.activos ~ " activos · " ~ apus.recursos ~ " recursos en la Base de Datos") }}
         {{ stat_card("APU actualizados", apus.actualizados, "En los últimos 30 días") }}
     {% endif %}
     {% if usuarios %}
@@ -88,7 +88,7 @@
                     <th class="th">Código</th>
                     <th class="th">Nombre</th>
                     <th class="th">Unidad</th>
-                    <th class="th text-right">Costo (receta)</th>
+                    <th class="th text-right">Costo (asignación de recursos)</th>
                 </tr>
             </thead>
             <tbody class="divide-y divide-gray-100">

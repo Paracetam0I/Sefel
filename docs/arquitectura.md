@@ -53,7 +53,7 @@ flowchart LR
 
 ## 2. Recorrido de una petición (ejemplo completo)
 
-**Caso: el usuario agrega un APU (receta) a un presupuesto.** Sirve como modelo mental para cualquier otra acción.
+**Caso: el usuario agrega un APU (asignación de recursos) a un presupuesto.** Sirve como modelo mental para cualquier otra acción.
 
 | Paso | Qué ocurre | Archivo |
 |---|---|---|
@@ -61,10 +61,10 @@ flowchart LR
 | 2 | Se abre `GET /presupuestos/{id}/items` | `core/routers/items.py` (`mostrarDetalle`) |
 | 3 | `requireRoles(...)` comprueba la sesión y el rol (BUDGETS, BOTH o ADMIN) | `core/dependencies.py` + `core/permisos.py` |
 | 4 | Se muestra el detalle del presupuesto con sus APU | `templates/presupuesto_detalle.html` |
-| 5 | El usuario escribe en el buscador → HTMX llama a `GET /api/apu/buscar` (con el costo de cada receta) | `routers/items.py` → `partials/apu/buscar_resultados.html` |
-| 6 | Al elegir un APU → `GET /api/apu/{id}/autocompletar` muestra unidad y valor de la receta | `routers/items.py` → `partials/apu/autocompletar_campos.html` |
+| 5 | El usuario escribe en el buscador → HTMX llama a `GET /api/apu/buscar` (con el costo de cada asignación de recursos) | `routers/items.py` → `partials/apu/buscar_resultados.html` |
+| 6 | Al elegir un APU → `GET /api/apu/{id}/autocompletar` muestra unidad y valor de la asignación de recursos | `routers/items.py` → `partials/apu/autocompletar_campos.html` |
 | 7 | Envía cantidad → `POST /presupuestos/{id}/items` | `routers/items.py` (`crearItem`) |
-| 8 | Se crea un `DetallePresupuesto`; `recalcularPresupuesto()` le pone el costo vigente de la receta (`costosApus`) y suma los totales | `models/detalle_presupuesto.py` + `core/calculos.py` |
+| 8 | Se crea un `DetallePresupuesto`; `recalcularPresupuesto()` le pone el costo vigente de la asignación de recursos (`costosApus`) y suma los totales | `models/detalle_presupuesto.py` + `core/calculos.py` |
 | 9 | `flash(...)` deja el aviso y se redirige al detalle | `core/flash.py` → `partials/flash.html` |
 | 10 | Al **aprobar** el presupuesto (`POST /presupuestos/{id}/estado`), los valores quedan congelados y aparece en **Seguimiento** | `routers/presupuestos.py` (`cambiarEstadoPresupuesto`) |
 
@@ -72,12 +72,12 @@ flowchart LR
 
 ## 3. Modelos y cómo se relacionan
 
-Los modelos están en `app/models/`. Cada uno es una tabla de SQLite. Las migraciones de Alembic en `alembic/versions/` definen cómo se crean y cambian esas tablas (la del paso a recetas es `b8d4f2a61c37`).
+Los modelos están en `app/models/`. Cada uno es una tabla de SQLite. Las migraciones de Alembic en `alembic/versions/` definen cómo se crean y cambian esas tablas (la del paso a asignaciones de recursos es `b8d4f2a61c37`).
 
 ```mermaid
 erDiagram
-    MATERIAL ||--o{ DETALLE_APU : "recurso de la receta (id_material, RESTRICT)"
-    APU ||--o{ DETALLE_APU : "receta (id_apu, CASCADE)"
+    MATERIAL ||--o{ DETALLE_APU : "recurso de la asignación de recursos (id_material, RESTRICT)"
+    APU ||--o{ DETALLE_APU : "asignación de recursos (id_apu, CASCADE)"
     APU ||--o{ DETALLE_PRESUPUESTO : "ítem (id_apu, RESTRICT)"
     PRESUPUESTO ||--o{ DETALLE_PRESUPUESTO : "ítems (id_presupuesto, CASCADE)"
     CLIENTE ||--o{ PRESUPUESTO : "cliente (id_cliente)"
@@ -88,8 +88,8 @@ erDiagram
 | Modelo (archivo) | Tabla | Qué representa | Conectado con |
 |---|---|---|---|
 | `Material` (`material.py`) | `material` | **Base de Datos**: recurso con categoría fija (`CategoriaRecurso`), código correlativo, unidad y costo unitario | `DetalleAPU` |
-| `APU` (`apu.py`) | `apu` | Partida reutilizable (**receta**); su costo se calcula, no se guarda | `DetalleAPU`, `DetallePresupuesto` |
-| `DetalleAPU` (`detalle_apu.py`) | `detalle_apu` | Línea de la receta: recurso × cantidad | `APU`, `Material` |
+| `APU` (`apu.py`) | `apu` | Partida reutilizable (**asignación de recursos**); su costo se calcula, no se guarda | `DetalleAPU`, `DetallePresupuesto` |
+| `DetalleAPU` (`detalle_apu.py`) | `detalle_apu` | Línea de la asignación de recursos: recurso × cantidad | `APU`, `Material` |
 | `Cliente` (`cliente.py`) | `cliente` | Cliente (el nombre puede repetirse; el RUT, si existe, es único) | `Presupuesto` |
 | `Presupuesto` (`presupuesto.py`) | `presupuesto` | Cabecera: código, cliente, fechas, estado, porcentajes y totales | `User`, `Cliente`, `DetallePresupuesto` |
 | `DetallePresupuesto` (`detalle_presupuesto.py`) | `detalle_presupuesto` | Ítem: APU, cantidad, valor del APU (congelado al aprobar) y valor real | `Presupuesto`, `APU` |
@@ -97,12 +97,12 @@ erDiagram
 | `AuditoriaCuenta` (`auditoria.py`) | `auditoria_cuentas` | Registro de bloqueos, reactivaciones y desactivaciones | `User` |
 
 ### Costo de un APU
-`core/calculos.py::costosApus` suma `cantidad × material.unit_cost` de cada línea de la receta (con `Decimal`, redondeando una vez al final). `recetaApu` agrega el desglose por categoría para la pantalla de la receta.
+`core/calculos.py::costosApus` suma `cantidad × material.unit_cost` de cada línea de la asignación de recursos (con `Decimal`, redondeando una vez al final). `asignacionApu` agrega el desglose por categoría para la pantalla de la asignación de recursos.
 
 ### `presupuesto` y `detalle_presupuesto`
 - Un `Presupuesto` tiene muchos `DetallePresupuesto` (`cascade="all, delete-orphan"` y `ON DELETE CASCADE`).
 - `recalcularPresupuesto` escribe en el presupuesto `total_cotizado` (costo directo), `total_real`, gastos generales, utilidad, IVA y total.
-- **Congelamiento (RN-06):** en *En elaboración* `recalcularPresupuesto` vuelve a leer el costo de cada receta; en los demás estados respeta `estimated_unit_cost`. `recalcularBorradoresConApus` se llama al cambiar un recurso o una receta.
+- **Congelamiento (RN-06):** en *En elaboración* `recalcularPresupuesto` vuelve a leer el costo de cada asignación de recursos; en los demás estados respeta `estimated_unit_cost`. `recalcularBorradoresConApus` se llama al cambiar un recurso o una asignación de recursos.
 - **Seguimiento:** `real_subtotal` es el valor real que registra SEFEL; `saldo = subtotal − real_subtotal`.
 
 ### `user`, `presupuesto` y `auditoria_cuentas`
@@ -154,13 +154,13 @@ Formato de cada módulo: **qué hace · archivos conectados · dónde lo ve el u
 - **Usuario:** menú lateral **Base de Datos** → `/base-datos`.
 - **Roles:** MATERIALS, BOTH, ADMIN.
 
-### 4.5 Catálogo de APU y su receta
-- **Qué hace:** crea APU (código opcional), edita sus datos (código y nombre bloqueados), los activa o desactiva, y arma su **receta** con recursos de la Base de Datos (costo en tiempo real).
+### 4.5 Catálogo de APU y su asignación de recursos
+- **Qué hace:** crea APU (código opcional), edita sus datos (código y nombre bloqueados), los activa o desactiva, y arma su **asignación de recursos** con recursos de la Base de Datos (costo en tiempo real).
 - **Archivos:**
-  - `routers/apu.py` (catálogo) y `routers/detalle_apu.py` (receta y `/api/materiales/buscar`) → `models/apu.py`, `models/detalle_apu.py` → `core/calculos.py`.
+  - `routers/apu.py` (catálogo) y `routers/detalle_apu.py` (asignación de recursos y `/api/materiales/buscar`) → `models/apu.py`, `models/detalle_apu.py` → `core/calculos.py`.
   - Catálogo: `templates/apu.html` + `partials/apu/tabla.html` + `partials/apu/formulario.html`.
-  - Receta: `templates/apu_receta.html` + `partials/apu/receta.html` + `partials/apu/buscar_materiales.html`.
-- **Usuario:** menú lateral **APU** → `/apu`; el nombre o el ícono 📋 abre la receta `/apu/{id}`.
+  - Asignación de recursos: `templates/apu_asignacion.html` + `partials/apu/asignacion.html` + `partials/apu/buscar_materiales.html`.
+- **Usuario:** menú lateral **APU** → `/apu`; el nombre o el ícono 📋 abre la asignación de recursos `/apu/{id}`.
 - **Roles:** MATERIALS, BOTH, ADMIN.
 
 ### 4.6 Presupuestos (cabecera y estados)
@@ -216,7 +216,7 @@ Formato de cada módulo: **qué hace · archivos conectados · dónde lo ve el u
 | Dashboard | `/dashboard` | `dashboard.py` | `dashboard.html` |
 | Base de Datos | `/base-datos` | `materiales.py` | `base_datos.html` + `partials/base_datos/*.html` |
 | Listado de APU | `/apu` | `apu.py` | `apu.html` + `partials/apu/tabla.html` |
-| Receta de un APU | `/apu/{id}` | `detalle_apu.py` | `apu_receta.html` + `partials/apu/receta.html` |
+| Asignación de Materiales y Recursos de un APU | `/apu/{id}` | `detalle_apu.py` | `apu_asignacion.html` + `partials/apu/asignacion.html` |
 | Nuevo / editar APU | `/apu/nuevo`, `/apu/{id}/editar` | `apu.py` | `partials/apu/formulario.html` (o `apu/formulario.html`) |
 | Listado de presupuestos | `/presupuestos` | `presupuestos.py` | `presupuesto.html` + `partials/presupuesto/tabla.html` + `resumen.html` |
 | Nuevo / editar presupuesto | `/presupuestos/nuevo`, `/presupuestos/{id}/editar` | `presupuestos.py` | `partials/presupuesto/formulario.html` |

@@ -1,13 +1,15 @@
 """
-apu.py — Catálogo de APU (recetas): listar, crear, editar y activar/desactivar.
+apu.py — Catálogo de APU (asignación de recursos): listar, crear, editar y activar/desactivar.
 
 EN SIMPLE
-    Es la pantalla del catálogo de partidas. Cada APU es una RECETA: su costo
+    Es la pantalla del catálogo de partidas. Cada APU es una ASIGNACIÓN DE RECURSOS: su costo
     no se escribe, se calcula con los recursos de la Base de Datos que lleva
-    (ver detalle_apu.py, la pantalla de la receta).
-    - Crear: código (opcional, si se deja vacío se asigna APU-0001...),
-      nombre, unidad, categoría y descripción. Al guardar se abre la receta
-      para agregarle recursos.
+    (ver detalle_apu.py, la pantalla de la asignación de recursos).
+    - Crear: nombre, unidad, categoría y descripción. El código lo asigna
+      siempre el sistema (APU-0001, APU-0002...). Al guardar se abre la
+      asignación de recursos para agregarle recursos.
+    - Categoría: se elige de un desplegable; "Otro…" abre un pop-up que
+      guarda una categoría nueva (POST /apu/categorias) y la deja elegida.
     - Editar: código y nombre quedan bloqueados.
     - Los APU no se borran: se desactivan.
 
@@ -15,11 +17,12 @@ TÉCNICO
     Rutas (todas exigen ROLES_APU, puesto en el router):
       GET  /apu                 -> lista (página completa o solo la tabla si es HTMX)
       GET  /apu/nuevo           -> formulario de creación
-      POST /apu                 -> crear (y redirige a la receta)
+      POST /apu                 -> crear (y redirige a la asignación de recursos)
+      POST /apu/categorias      -> agregar categoría (JSON, lo usa el pop-up "Otro…")
       GET  /apu/{id}/editar     -> formulario de edición
       POST /apu/{id}            -> guardar edición
       POST /apu/{id}/estado     -> activar/desactivar
-    La receta (GET /apu/{id} y sus líneas) está en detalle_apu.py.
+    La asignación de recursos (GET /apu/{id} y sus líneas) está en detalle_apu.py.
     Cada ruta funciona en dos modos:
       - HTMX (el modal): responde un fragmento y usa cabeceras HX-* para
         decir dónde insertarlo y cuándo cerrar el modal.
@@ -31,7 +34,7 @@ from math import ceil
 from urllib.parse import urlencode
 
 from fastapi import APIRouter, Depends, Form, Request
-from fastapi.responses import RedirectResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 from pydantic import ValidationError
 from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
@@ -43,8 +46,14 @@ from app.core.db import getSession
 from app.core.dependencies import CurrentUser, requireRoles
 from app.core.flash import flash, redirigirHtmx
 from app.core.permisos import ROLES_APU
-from app.core.validaciones import mensajeDe
+from app.core.validaciones import ErrorValidacion, mensajeDe, validarTexto
 from app.models.apu import APU, APUEdicionValidacion, APUValidacion
+from app.models.categoria_apu import (
+    LARGO_MAXIMO as LARGO_CATEGORIA,
+    CategoriaAPU,
+    buscarCategoria,
+    listarCategorias,
+)
 from app.models.detalle_apu import DetalleAPU
 from app.templates import templates
 
@@ -58,8 +67,9 @@ router = APIRouter(
 APUS_POR_PAGINA = 10
 LISTA_URL = "/apu"
 
+MENSAJE_CATEGORIA = "Elige una categoría de la lista o agrega una nueva con «Otro…»."
+
 NOMBRES_CAMPOS = {
-    "code": ("El código", 50),
     "name": ("El nombre", 150),
     "unit": ("La unidad", 30),
     "category": ("La categoría", 100),
@@ -79,7 +89,7 @@ def _buscar(session: Session, apu_id: int) -> APU | None:
 
 
 def _resumen(todos: list[APU], recursos: dict[int, int]) -> dict:
-    """Tarjetas: registrados, activos, sin receta y actualizados en 30 días."""
+    """Tarjetas: registrados, activos, sin recursos asignados y actualizados en 30 días."""
     ahora = datetime.now(timezone.utc)
     actualizados = 0
     for apu in todos:
@@ -92,11 +102,11 @@ def _resumen(todos: list[APU], recursos: dict[int, int]) -> dict:
 
     return {
         "registrados": len(todos),
-        "registrados_detalle": "APU (recetas) en el catálogo",
+        "registrados_detalle": "APU (asignación de recursos) en el catálogo",
         "activos": sum(1 for apu in todos if apu.is_active),
         "activos_detalle": "Disponibles para presupuestar",
-        "sin_receta": sum(1 for apu in todos if not recursos.get(apu.id)),
-        "sin_receta_detalle": "APU sin recursos (costo $ 0)",
+        "sin_asignacion": sum(1 for apu in todos if not recursos.get(apu.id)),
+        "sin_asignacion_detalle": "APU sin recursos (costo $ 0)",
         "actualizados": actualizados,
         "actualizados_detalle": "Actualizados en los últimos 30 días",
     }
@@ -137,17 +147,26 @@ def _mensajeError(exc: ValidationError) -> str:
     return "Revisa los datos ingresados."
 
 
-def _codigoExistente(session: Session, code: str, excluir_id: int | None = None) -> bool:
-    """True si ya hay un APU con ese código (sin distinguir mayúsculas)."""
-    consulta = select(APU).where(func.lower(APU.code) == code.casefold())
-    if excluir_id is not None:
-        consulta = consulta.where(APU.id != excluir_id)
-    return session.exec(consulta).first() is not None
+def _resolverCategoria(session: Session, datos: dict) -> str | None:
+    """Deja en `datos` la categoría tal como está en la lista; devuelve un error o None.
+
+    Solo se aceptan categorías de la lista (base, agregadas con "Otro…" o ya
+    usadas por otros APU): el texto libre entra únicamente por POST /apu/categorias.
+    "obra gruesa" se guarda como "Obra gruesa" (la forma ya existente).
+    """
+    if not datos.get("category"):
+        return None
+    existente = buscarCategoria(session, datos["category"])
+    if existente is None:
+        return MENSAJE_CATEGORIA
+    datos["category"] = existente
+    return None
 
 
 def _renderFormulario(
     request: Request,
     usuario,
+    session: Session,
     apu,
     modo: str,
     error: str | None = None,
@@ -156,12 +175,16 @@ def _renderFormulario(
     """Formulario de APU: fragmento (modal HTMX) o página completa.
 
     `apu` puede ser un objeto APU (editar) o un dict con lo escrito (tras un error).
+    `categorias` alimenta el desplegable de categoría.
     """
     return templates.TemplateResponse(
         request=request,
         name="partials/apu/formulario.html" if _esHtmx(request) else "apu/formulario.html",
         status_code=status_code,
-        context={"usuario": usuario, "apu": apu, "modo": modo, "error": error},
+        context={
+            "usuario": usuario, "apu": apu, "modo": modo, "error": error,
+            "categorias": listarCategorias(session),
+        },
     )
 
 
@@ -197,7 +220,7 @@ def _renderLista(
     filtros = {k: v for k, v in {"q": q, "categoria": categoria, "estado": estado}.items() if v}
     base_url = LISTA_URL + "?" + (urlencode(filtros) + "&" if filtros else "")
 
-    # Costo (receta) y cantidad de recursos de cada APU, en 2 consultas
+    # Costo (asignación de recursos) y cantidad de recursos de cada APU, en 2 consultas
     costos = costosApus(session)
     recursos = dict(session.exec(
         select(DetalleAPU.id_apu, func.count()).group_by(DetalleAPU.id_apu)
@@ -250,67 +273,104 @@ def listar(
 # ==========================================
 
 @router.get("/apu/nuevo")
-def mostrarFormulario(request: Request, usuario: CurrentUser):
+def mostrarFormulario(
+    request: Request,
+    usuario: CurrentUser,
+    session: Session = Depends(getSession),
+):
     """GET /apu/nuevo: formulario vacío."""
-    return _renderFormulario(request, usuario, None, "crear")
+    return _renderFormulario(request, usuario, session, None, "crear")
 
 
 @router.post("/apu")
 def crear(
     request: Request,
     usuario: CurrentUser,
-    code: str = Form(""),
     name: str = Form(""),
     unit: str = Form(""),
     category: str = Form(""),
     description: str = Form(""),
     session: Session = Depends(getSession),
 ):
-    """POST /apu: valida, asigna el código si viene vacío y abre la receta.
+    """POST /apu: valida, asigna el siguiente código APU-NNNN y abre la asignación de recursos.
+
+    El código no se recibe: aunque el formulario enviara un campo `code`, se
+    ignora. Si dos personas crean un APU a la vez y calculan el mismo número,
+    el índice único rechaza al segundo y conGuardadoReintentando prueba con el
+    siguiente.
 
     Con HTMX los errores responden 200 (no 400) porque HTMX, por defecto, no
     inserta respuestas con código de error y el usuario no vería el mensaje.
     """
-    escrito = {
-        "code": code, "name": name, "unit": unit,
-        "category": category, "description": description,
-    }
+    escrito = {"name": name, "unit": unit, "category": category, "description": description}
     estado_error = 200 if _esHtmx(request) else 400
 
     try:
         datos = APUValidacion.model_validate(escrito).model_dump()
     except ValidationError as exc:
-        return _renderFormulario(request, usuario, escrito, "crear", _mensajeError(exc), estado_error)
-
-    if datos["code"] and _codigoExistente(session, datos["code"]):
         return _renderFormulario(
-            request, usuario, escrito, "crear", "Ya existe un APU con ese código.", estado_error,
+            request, usuario, session, escrito, "crear", _mensajeError(exc), estado_error,
         )
 
-    nuevo = APU(**{**datos, "code": datos["code"] or ""})
-    if datos["code"]:
-        session.add(nuevo)
-        try:
-            session.commit()
-            guardado = True
-        except IntegrityError:
-            session.rollback()
-            guardado = False
-    else:
-        guardado = conGuardadoReintentando(session, nuevo, lambda: siguienteCodigoApu(session))
+    error = _resolverCategoria(session, datos)
+    if error:
+        return _renderFormulario(request, usuario, session, escrito, "crear", error, estado_error)
 
-    if not guardado:
+    nuevo = APU(**datos, code="")
+    if not conGuardadoReintentando(session, nuevo, lambda: siguienteCodigoApu(session)):
         return _renderFormulario(
-            request, usuario, escrito, "crear",
-            "No se pudo guardar. Comprueba que el código no esté repetido.", estado_error,
+            request, usuario, session, escrito, "crear",
+            "No se pudo asignar un código al APU. Vuelve a intentarlo.", estado_error,
         )
 
-    flash(request, f"APU {nuevo.code} creado. Agrega los recursos de su receta.", "success")
+    flash(request, f"APU {nuevo.code} creado. Agrega los recursos de su asignación de recursos.", "success")
     destino = f"/apu/{nuevo.id}"
     if _esHtmx(request):
-        # HTMX navega a la receta del APU recién creado
+        # HTMX navega a la asignación de recursos del APU recién creado
         return redirigirHtmx(destino)
     return RedirectResponse(destino, status_code=303)
+
+
+# Categorías (pop-up "Otro…" del formulario)
+# ==========================================
+# Debe declararse ANTES de POST /apu/{apu_id}: si no, "categorias" se tomaría
+# como un id de APU.
+
+@router.post("/apu/categorias")
+def agregarCategoria(
+    usuario: CurrentUser,
+    nombre: str = Form(""),
+    session: Session = Depends(getSession),
+):
+    """POST /apu/categorias: guarda una categoría nueva y devuelve {"nombre": ...}.
+
+    Si ya existe (sin distinguir mayúsculas), no la duplica: devuelve la
+    existente para que el desplegable la seleccione. Errores: 400 {"error": ...}.
+    """
+    try:
+        nombre = validarTexto(nombre, "La categoría")
+    except ErrorValidacion as exc:
+        return JSONResponse({"error": str(exc)}, status_code=400)
+    if not nombre:
+        return JSONResponse({"error": "Escribe el nombre de la categoría."}, status_code=400)
+    if len(nombre) > LARGO_CATEGORIA:
+        return JSONResponse(
+            {"error": f"La categoría no puede superar los {LARGO_CATEGORIA} caracteres."},
+            status_code=400,
+        )
+
+    existente = buscarCategoria(session, nombre)
+    if existente is not None:
+        return {"nombre": existente, "nueva": False}
+
+    session.add(CategoriaAPU(nombre=nombre))
+    try:
+        session.commit()
+    except IntegrityError:
+        # Otra persona la agregó en el mismo instante: se usa la suya
+        session.rollback()
+        return {"nombre": buscarCategoria(session, nombre) or nombre, "nueva": False}
+    return {"nombre": nombre, "nueva": True}
 
 
 # Editar APU (código y nombre bloqueados)
@@ -328,7 +388,7 @@ def mostrarEdicion(
     if apu is None:
         flash(request, "El APU solicitado no existe.", "error")
         return RedirectResponse(LISTA_URL, status_code=303)
-    return _renderFormulario(request, usuario, apu, "editar")
+    return _renderFormulario(request, usuario, session, apu, "editar")
 
 
 @router.post("/apu/{apu_id}")
@@ -351,14 +411,18 @@ def actualizar(
         return RedirectResponse(LISTA_URL, status_code=303)
 
     escrito = {"unit": unit, "category": category, "description": description}
+    vista = {"id": apu.id, "code": apu.code, "name": apu.name, **escrito}
+    estado_error = 200 if _esHtmx(request) else 400
     try:
         datos = APUEdicionValidacion.model_validate(escrito).model_dump()
     except ValidationError as exc:
-        vista = {"id": apu.id, "code": apu.code, "name": apu.name, **escrito}
         return _renderFormulario(
-            request, usuario, vista, "editar", _mensajeError(exc),
-            200 if _esHtmx(request) else 400,
+            request, usuario, session, vista, "editar", _mensajeError(exc), estado_error,
         )
+
+    error = _resolverCategoria(session, datos)
+    if error:
+        return _renderFormulario(request, usuario, session, vista, "editar", error, estado_error)
 
     for campo, valor in datos.items():
         setattr(apu, campo, valor)
@@ -368,7 +432,7 @@ def actualizar(
 
     flash(request, "APU actualizado correctamente.", "success")
 
-    # Si se editó desde la receta, se vuelve a la receta
+    # Si se editó desde la asignación de recursos, se vuelve a la asignación de recursos
     volver = request.headers.get("HX-Current-URL", "")
     if _esHtmx(request) and volver.split("?")[0].rstrip("/").endswith(f"/apu/{apu.id}"):
         return redirigirHtmx(f"/apu/{apu.id}")

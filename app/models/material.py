@@ -5,7 +5,7 @@ EN SIMPLE
     Es la "lista de precios" de la empresa (hoja BASE DE DATOS del Excel): cada
     fila es un insumo con su unidad y su costo unitario, por ejemplo
     "MAT-0001 · Cemento especial saco 25 kg · saco · $ 6.490".
-    Los APU (recetas) se arman combinando estos recursos.
+    Los APU (asignación de recursos) se arman combinando estos recursos.
 
     Reglas:
       - La categoría es una lista FIJA (no se escribe a mano).
@@ -175,7 +175,7 @@ class Material(SQLModel, table=True):
     # Costo unitario vigente (CLP enteros)
     unit_cost: int = Field(ge=0, nullable=False)
 
-    # Borrado lógico: un recurso inactivo no se puede agregar a recetas nuevas
+    # Borrado lógico: un recurso inactivo no se puede agregar a asignaciones de recursos nuevas
     is_active: bool = Field(default=True, nullable=False)
 
     created_at: datetime = Field(
@@ -183,7 +183,7 @@ class Material(SQLModel, table=True):
     )
     updated_at: datetime | None = Field(default=None, nullable=True)
 
-    # En qué recetas (APU) se usa este recurso
+    # En qué asignaciones de recursos (APU) se usa este recurso
     detalles_apu: List["DetalleAPU"] = Relationship(back_populates="material")
 
     @property

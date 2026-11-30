@@ -1,13 +1,21 @@
 {#
     partials/apu/formulario.html — Datos generales del APU (crear o editar), fragmento del modal.
-    EN SIMPLE: código (opcional al crear), nombre, unidad, categoría y descripción.
-      El costo NO se escribe: sale de la receta (se edita en /apu/{id}).
-      Al editar, el código y el nombre quedan bloqueados.
+    EN SIMPLE: nombre, unidad, categoría y descripción.
+      - El código NO se escribe: el sistema asigna el siguiente APU-0001,
+        APU-0002... al guardar y después se muestra bloqueado.
+      - La categoría se elige de un desplegable. "Otro…" abre un pop-up para
+        escribir una nueva; al guardarla queda en la lista y seleccionada.
+      - El costo NO se escribe: sale de la asignación de recursos (se edita en /apu/{id}).
+      - Al editar, el código y el nombre quedan bloqueados.
     TÉCNICO: hx-post a /apu (crear) o /apu/{id} (editar). Si hay error, el servidor
       devuelve este fragmento con `error` y reemplaza al anterior (hx-target
       "closest .formulario-apu"), sirva en el modal del catálogo o en el de la
-      receta; al crear bien responde HX-Redirect a la receta.
+      asignación de recursos; al crear bien responde HX-Redirect a la asignación de recursos.
       `apu` puede ser None, un APU o un dict con lo escrito.
+      `categorias` (lista de textos) viene de categoria_apu.listarCategorias().
+      Categoría (Alpine): `categoria` es lo elegido; al elegir "otro" se abre el
+      pop-up y, si se cancela, se vuelve a la anterior. Guardar hace
+      POST /apu/categorias (JSON) y agrega la opción a `nuevas`.
 -#}
 {% from "partials/ui.html" import icono %}
 {% set editar = modo == "editar" %}
@@ -40,18 +48,10 @@
         <p class="sm:col-span-2 -mt-3 text-xs text-neutral-500">El código y el nombre de un APU no se pueden modificar una vez creado.</p>
         {% else %}
         <div>
-            <label for="code" class="label">Código <span class="font-normal text-neutral-500">(opcional)</span></label>
-            <input
-                id="code"
-                name="code"
-                type="text"
-                value="{{ apu.code if apu and apu.code else '' }}"
-                maxlength="50"
-                pattern="{{ REGLAS_HTML.texto.patron }}"
-                title="{{ REGLAS_HTML.texto.ayuda }}"
-                class="field w-full uppercase"
-                placeholder="Vacío = APU-0001, APU-0002…"
-            >
+            <span class="label">Código</span>
+            <p class="field flex w-full items-center gap-2 bg-gray-50 text-neutral-500">
+                {{ icono("candado") }} Se asigna al guardar (APU-0001, APU-0002…)
+            </p>
         </div>
 
         <div>
@@ -85,19 +85,90 @@
             >
         </div>
 
-        <div>
+        {% set cat_actual = apu.category if apu and apu.category else "" %}
+        <div
+            x-data='{
+                categoria: {{ (cat_actual if cat_actual in categorias else "") | tojson }},
+                anterior: {{ (cat_actual if cat_actual in categorias else "") | tojson }},
+                nuevas: [],
+                modal: false,
+                nueva: "",
+                error: "",
+                guardando: false,
+                elegir(valor) {
+                    if (valor !== "otro") { this.anterior = valor; return; }
+                    this.nueva = ""; this.error = ""; this.modal = true;
+                    this.$nextTick(() => this.$refs.nueva.focus());
+                },
+                cancelar() {
+                    this.modal = false;
+                    this.categoria = this.anterior;
+                },
+                async guardar() {
+                    if (this.guardando) return;
+                    if (!this.nueva.trim()) { this.error = "Escribe el nombre de la categoría."; return; }
+                    this.guardando = true; this.error = "";
+                    try {
+                        const datos = new FormData();
+                        datos.append("nombre", this.nueva);
+                        const r = await fetch("/apu/categorias", { method: "POST", body: datos });
+                        const json = await r.json().catch(() => ({}));
+                        if (!r.ok) { this.error = json.error || "No se pudo guardar la categoría."; return; }
+                        const existe = [...this.$refs.select.options].some(o => o.value === json.nombre);
+                        if (!existe) this.nuevas.push(json.nombre);
+                        this.modal = false;
+                        /* Esperar a que la opción nueva exista en el <select> antes de elegirla */
+                        this.$nextTick(() => { this.categoria = json.nombre; this.anterior = json.nombre; });
+                    } catch (e) {
+                        this.error = "No se pudo conectar con SEFEL. Vuelve a intentarlo.";
+                    } finally {
+                        this.guardando = false;
+                    }
+                }
+            }'
+        >
             <label for="category" class="label">Categoría (partida)</label>
-            <input
-                id="category"
-                name="category"
-                type="text"
-                value="{{ apu.category if apu and apu.category else '' }}"
-                maxlength="100"
-                pattern="{{ REGLAS_HTML.texto.patron }}"
-                title="{{ REGLAS_HTML.texto.ayuda }}"
-                class="field w-full"
-                placeholder="Ej. Obra gruesa"
-            >
+            <select id="category" name="category" class="field w-full"
+                    x-ref="select" x-model="categoria" @change="elegir($event.target.value)">
+                <option value="">Sin categoría</option>
+                {% for c in categorias %}
+                <option value="{{ c }}" {% if c == cat_actual %}selected{% endif %}>{{ c }}</option>
+                {% endfor %}
+                <template x-for="c in nuevas" :key="c">
+                    <option :value="c" x-text="c"></option>
+                </template>
+                <option value="otro">Otro…</option>
+            </select>
+            <p class="mt-1 text-xs text-neutral-500">Agrupa los APU en el presupuesto. ¿No está en la lista? Elige «Otro…».</p>
+
+            {# Pop-up "Otro…": sin `name` en el input, así no viaja con el formulario del APU #}
+            <div x-show="modal" x-cloak x-transition.opacity
+                 class="fixed inset-0 z-[60] flex items-center justify-center bg-black/40 p-4"
+                 @click.self="cancelar()"
+                 @keydown.escape.stop.prevent="cancelar()"
+                 role="dialog" aria-modal="true" aria-labelledby="titulo-nueva-categoria">
+                <div class="card w-full max-w-md p-6">
+                    <h3 id="titulo-nueva-categoria" class="text-lg font-bold text-sefel-black">Nueva categoría</h3>
+                    <p class="mt-1 text-sm text-neutral-500">Quedará disponible para todos los APU.</p>
+
+                    <label for="nueva-categoria" class="label mt-4">Nombre</label>
+                    <input id="nueva-categoria" type="text" x-ref="nueva" x-model="nueva"
+                           maxlength="100" class="field w-full" placeholder="Ej. Obras exteriores"
+                           pattern="{{ REGLAS_HTML.texto.patron }}" title="{{ REGLAS_HTML.texto.ayuda }}"
+                           @keydown.enter.prevent="guardar()"
+                           :aria-invalid="!!error" aria-describedby="ayuda-nueva-categoria">
+                    <p id="ayuda-nueva-categoria" class="mt-1 text-xs"
+                       :class="error ? 'text-red-700' : 'text-neutral-500'"
+                       x-text="error || {{ REGLAS_HTML.texto.ayuda | tojson | forceescape }}">{{ REGLAS_HTML.texto.ayuda }}</p>
+
+                    <div class="mt-6 flex justify-end gap-3">
+                        <button type="button" class="btn btn-outline" @click="cancelar()">Cancelar</button>
+                        <button type="button" class="btn btn-primary" @click="guardar()" :disabled="guardando">
+                            <span x-text="guardando ? 'Guardando…' : 'Guardar'">Guardar</span>
+                        </button>
+                    </div>
+                </div>
+            </div>
         </div>
 
         <div class="sm:col-span-2">
@@ -112,7 +183,7 @@
 
         {% if not editar %}
         <p class="sm:col-span-2 rounded-lg bg-gray-50 p-3 text-sm text-neutral-600">
-            Al guardar se abre la receta del APU para agregarle los recursos (materiales,
+            Al guardar se abre la asignación de recursos del APU para agregarle los recursos (materiales,
             mano de obra, maquinaria…). Su costo se calcula a partir de ellos.
         </p>
         {% endif %}
@@ -128,7 +199,7 @@
         </button>
 
         <button type="submit" class="btn btn-primary">
-            {{ "Guardar cambios" if editar else "Crear y armar receta" }}
+            {{ "Guardar cambios" if editar else "Crear y asignar recursos" }}
         </button>
     </div>
 </form>

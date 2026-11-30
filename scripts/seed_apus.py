@@ -1,11 +1,11 @@
 """
-Seed del catálogo de APU (recetas) de ejemplo.
+Seed del catálogo de APU (asignación de recursos) de ejemplo.
 
-Cada APU se crea con su RECETA: qué recursos de la Base de Datos lleva y
+Cada APU se crea con su ASIGNACIÓN DE RECURSOS: qué recursos de la Base de Datos lleva y
 cuánto de cada uno por unidad. Siembra primero la Base de Datos
 (scripts.seed_materiales) si falta.
 
-Es idempotente: si un APU con el mismo código ya existe, no se toca (ni su receta).
+Es idempotente: si un APU con el mismo código ya existe, no se toca (ni su asignación de recursos).
 
 Uso:
     python -m scripts.seed_apus
@@ -31,7 +31,7 @@ class ApuSeed:
     unit: str
     category: str
     # (nombre del recurso en SEED_MATERIALES, cantidad por unidad del APU)
-    receta: list[tuple[str, float]] = field(default_factory=list)
+    asignacion: list[tuple[str, float]] = field(default_factory=list)
     description: str = ""
     is_active: bool = True
 
@@ -99,7 +99,7 @@ def verificarTablas() -> bool:
 
 
 def sembrarApus(session: Session) -> int:
-    """Crea la Base de Datos (si falta) y los APU que falten con su receta.
+    """Crea la Base de Datos (si falta) y los APU que falten con su asignación de recursos.
 
     Devuelve cuántos APU creó (sin commit).
     """
@@ -123,10 +123,10 @@ def sembrarApus(session: Session) -> int:
         )
         session.add(apu)
         session.flush()   # asigna apu.id
-        for nombre, cantidad in data.receta:
+        for nombre, cantidad in data.asignacion:
             session.add(DetalleAPU(id_apu=apu.id, id_material=recursos[nombre].id, cantidad=cantidad))
         creados += 1
-        print(f"  + creado  {data.code:<7} {data.name} ({len(data.receta)} recursos)")
+        print(f"  + creado  {data.code:<7} {data.name} ({len(data.asignacion)} recursos)")
     session.flush()
     return creados
 
@@ -137,7 +137,7 @@ def run() -> int:
             "La base de datos no tiene las tablas. Ejecuta primero: "
             "python -m scripts.iniciar --solo-verificar"
         )
-    print("Sembrando APU (recetas)...")
+    print("Sembrando APU (asignación de recursos)...")
     with Session(engine) as session:
         creados = sembrarApus(session)
         session.commit()

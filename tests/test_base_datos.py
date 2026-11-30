@@ -89,7 +89,7 @@ def test_formulario_de_edicion_bloquea_codigo_nombre_y_categoria(logged_in_clien
 
 def test_cambiar_costo_recalcula_solo_presupuestos_en_elaboracion(logged_in_client, session, user):
     cemento = crearMaterial(session, "Cemento", 1000)
-    apu = crearApu(session, receta=[(cemento, 2)])                   # $ 2.000 por m2
+    apu = crearApu(session, asignacion=[(cemento, 2)])                   # $ 2.000 por m2
     borrador = crearPresupuesto(session, id_usuario=user.id, code="PRE-B")
     aprobado = crearPresupuesto(session, id_usuario=user.id, code="PRE-A", client_name="Otro")
     agregarItem(session, borrador, apu, 10)

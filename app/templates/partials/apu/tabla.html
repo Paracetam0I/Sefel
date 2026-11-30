@@ -2,9 +2,9 @@
     partials/apu/tabla.html — Tarjetas de resumen + tabla de APU + paginación.
     EN SIMPLE: la parte de la página de APU que se redibuja al filtrar, paginar,
       editar o activar/desactivar (sin recargar toda la página).
-    TÉCNICO: `costos` = {id_apu: costo de la receta}; `recursos` = {id_apu: n.º de recursos}.
+    TÉCNICO: `costos` = {id_apu: costo de la asignación de recursos}; `recursos` = {id_apu: n.º de recursos}.
       Interruptor -> hx-post /apu/{id}/estado; editar -> hx-get al modal;
-      receta -> /apu/{id}. `resaltar_id` marca la fila recién editada.
+      asignación de recursos -> /apu/{id}. `resaltar_id` marca la fila recién editada.
 -#}
 
 {% from "partials/ui.html" import icono, paginacion, interruptor, stat_card %}
@@ -12,7 +12,7 @@
 <section class="mt-8 grid grid-cols-2 gap-5 lg:grid-cols-4" aria-label="Resumen">
     {{ stat_card("APU registrados", resumen.registrados, resumen.registrados_detalle) }}
     {{ stat_card("Activos", resumen.activos, resumen.activos_detalle) }}
-    {{ stat_card("Sin receta", resumen.sin_receta, resumen.sin_receta_detalle) }}
+    {{ stat_card("Sin recursos asignados", resumen.sin_asignacion, resumen.sin_asignacion_detalle) }}
     {{ stat_card("Actualizados", resumen.actualizados, resumen.actualizados_detalle) }}
 </section>
 
@@ -43,7 +43,7 @@
                 <td class="td text-neutral-700">{{ apu.category or "—" }}</td>
                 <td class="td text-neutral-500">{{ apu.unit }}</td>
                 <td class="td text-right {{ 'text-red-700' if not n_recursos else 'text-neutral-500' }}"
-                    {% if not n_recursos %}title="Sin recursos: agrega la receta"{% endif %}>
+                    {% if not n_recursos %}title="Sin recursos: asígnale recursos"{% endif %}>
                     {{ n_recursos }}
                 </td>
                 <td class="td whitespace-nowrap text-right font-bold text-sefel-black">
@@ -70,8 +70,8 @@
                 <td class="td">
                     <div class="flex items-center justify-end gap-3 text-neutral-500">
                         <a href="/apu/{{ apu.id }}" class="hover:text-sefel-red"
-                           aria-label="Receta del APU {{ apu.code }}" title="Receta (recursos)">
-                            {{ icono("receta", "size-[18px]") }}
+                           aria-label="Asignación de Materiales y Recursos del APU {{ apu.code }}" title="Asignación de Materiales y Recursos">
+                            {{ icono("asignacion", "size-[18px]") }}
                         </a>
                         <a
                             href="/apu/{{ apu.id }}/editar"

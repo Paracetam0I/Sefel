@@ -1,0 +1,49 @@
+{#
+    partials/presupuesto/totales_detalle.html — Tarjetas de estado y totales del detalle.
+    Se incluye en presupuesto_detalle.html y, con oob=true, al final de la respuesta
+    HTMX de partials/presupuesto/items.html (hx-swap-oob): así los totales se
+    actualizan al agregar, cambiar o quitar un APU sin recargar la página.
+    Si el presupuesto ya tiene seguimiento (aprobado o posterior), agrega costo
+    real y diferencia: `costos` = calculos.resumenCostos(presupuesto).
+-#}
+{% from "partials/ui.html" import estado_badge %}
+<section id="totales-presupuesto" {% if oob %}hx-swap-oob="true"{% endif %} class="mt-8 grid grid-cols-2 gap-5 lg:grid-cols-4" aria-label="Totales">
+    <div class="card p-5">
+        <p class="text-sm text-neutral-600">Estado</p>
+        <p class="mt-3">{{ estado_badge(presupuesto.status) }}</p>
+        <p class="mt-2 text-sm text-neutral-500">
+            {{ "Precios vigentes de las asignaciones de recursos" if presupuesto.es_editable else "Precios congelados" }}
+        </p>
+    </div>
+    <div class="card p-5">
+        <p class="text-sm text-neutral-600">Costo estimado <span class="text-neutral-400">(costo directo)</span></p>
+        <p class="mt-3 text-2xl font-extrabold text-sefel-black">{{ presupuesto.total_cotizado | clp }}</p>
+        <p class="mt-2 text-sm text-neutral-500">Suma de {{ items | length }} APU</p>
+    </div>
+    <div class="card p-5">
+        <p class="text-sm text-neutral-600">Costos indirectos (GG)</p>
+        <p class="mt-3 text-2xl font-extrabold text-sefel-black">{{ presupuesto.costo_indirecto | clp }}</p>
+        <p class="mt-2 text-sm text-neutral-500">{{ "%g" | format(presupuesto.pct_gastos_generales) }} % del costo directo</p>
+    </div>
+    <div class="card p-5">
+        <p class="text-sm text-neutral-600">Monto final (con IVA)</p>
+        <p class="mt-3 text-2xl font-extrabold text-sefel-black">{{ presupuesto.monto_final | clp }}</p>
+        <p class="mt-2 text-sm">
+            <a href="/presupuestos/{{ presupuesto.id_presupuesto }}/porcentajes" class="font-semibold text-sefel-red hover:underline">Porcentajes y totales</a>
+        </p>
+    </div>
+    {% if presupuesto.tiene_seguimiento and costos %}
+    <div class="card p-5 lg:col-span-2">
+        <p class="text-sm text-neutral-600">Costo real</p>
+        <p class="mt-3 text-2xl font-extrabold text-sefel-black">{{ costos.real | clp }}</p>
+        <p class="mt-2 text-sm">
+            <a href="/seguimiento/{{ presupuesto.id_presupuesto }}" class="font-semibold text-sefel-red hover:underline">Registrar en Seguimiento</a>
+        </p>
+    </div>
+    <div class="card p-5 lg:col-span-2">
+        <p class="text-sm text-neutral-600">Diferencia <span class="text-neutral-400">(estimado − real)</span></p>
+        <p class="mt-3 text-2xl font-extrabold {{ 'text-red-700' if costos.estado == 'sobrecosto' else 'text-green-700' if costos.estado == 'ahorro' else 'text-sefel-black' }}">{{ costos.diferencia | clp }}</p>
+        <p class="mt-2 text-sm text-neutral-500">{{ "Sobrecosto" if costos.estado == "sobrecosto" else "Ahorro" if costos.estado == "ahorro" else "Sin diferencia" }}</p>
+    </div>
+    {% endif %}
+</section>

@@ -1,12 +1,20 @@
 {#
     partials/seguimiento/fila.html — Una fila del seguimiento (un APU del presupuesto).
-    `linea` = {detalle, apu, valor_apu, valor_real, saldo, avance}.
-    Con HTMX, guardar el valor real responde esta fila (outerHTML) y, si `totales_oob`,
-    también las tarjetas de totales.
+    EN SIMPLE: muestra el costo estimado (del APU, congelado al aprobar), el costo
+      real y la diferencia. El botón del lápiz abre la edición del costo real en la
+      misma fila; Guardar (o Enter) lo guarda y toda la pantalla se actualiza.
+    TÉCNICO: `linea` = calculos.lineaSeguimiento(): {detalle, apu, estimado, real,
+      diferencia, avance, estado}. Alpine `editando` alterna vista/edición.
+      Guardar hace hx-post /seguimiento/{id}/items/{item_id} y la respuesta
+      reemplaza esta fila (outerHTML); con `totales_oob` trae además, fuera de
+      banda, las tarjetas de totales y la tabla por categoría. Con `error_fila`
+      la fila vuelve con la edición abierta y el mensaje en rojo.
 -#}
-{% from "partials/ui.html" import saldo %}
+{% from "partials/ui.html" import saldo, icono %}
 {% set d = linea.detalle %}
-<tr id="item-{{ d.id }}" class="hover:bg-gray-50/70">
+<tr id="item-{{ d.id }}" class="hover:bg-gray-50/70"
+    x-data="{ editando: {{ 'true' if error_fila else 'false' }} }"
+    @keydown.escape="editando = false">
     <td class="td">
         <span class="font-semibold text-sefel-black">{{ linea.apu.code }}</span>
         <span class="block text-sm text-neutral-500">{{ linea.apu.name }}</span>
@@ -14,24 +22,41 @@
     </td>
     <td class="td text-neutral-500">{{ d.unit }}</td>
     <td class="td whitespace-nowrap text-right text-neutral-700">{{ d.cantidad | cantidad }}</td>
-    <td class="td whitespace-nowrap text-right font-semibold text-sefel-black">{{ linea.valor_apu | clp }}</td>
+    <td class="td whitespace-nowrap text-right font-semibold text-sefel-black">{{ linea.estimado | clp }}</td>
     <td class="td text-right">
         {% if puede(usuario, "seguimiento_edicion") %}
-        <form method="post" action="/seguimiento/{{ presupuesto.id_presupuesto }}/items/{{ d.id }}"
+        {# Vista: monto + lápiz #}
+        <div x-show="!editando" class="flex items-center justify-end gap-2">
+            <span class="whitespace-nowrap">{{ linea.real | clp }}</span>
+            <button type="button" class="rounded p-1 text-neutral-500 hover:bg-gray-100 hover:text-sefel-red"
+                    @click="editando = true; $nextTick(() => $refs.real.select())"
+                    aria-label="Editar costo real de {{ linea.apu.code }}" title="Editar costo real">
+                {{ icono("editar", "size-[18px]") }}
+            </button>
+        </div>
+        {# Edición #}
+        <form x-show="editando" {% if not error_fila %}x-cloak{% endif %}
+              method="post" action="/seguimiento/{{ presupuesto.id_presupuesto }}/items/{{ d.id }}"
               hx-post="/seguimiento/{{ presupuesto.id_presupuesto }}/items/{{ d.id }}"
               hx-target="#item-{{ d.id }}" hx-swap="outerHTML"
               class="flex items-center justify-end gap-2">
-            <input name="valor_real" type="number" min="0" step="1" value="{{ linea.valor_real }}"
-                   class="field w-36 text-right" aria-label="Valor real de {{ linea.apu.code }}">
-            <button type="submit" class="btn btn-outline">Guardar</button>
+            <input name="valor_real" type="number" min="0" step="1" value="{{ linea.real }}" x-ref="real"
+                   class="field w-36 text-right" aria-label="Costo real de {{ linea.apu.code }}"
+                   {% if error_fila %}aria-invalid="true" autofocus{% endif %}>
+            <button type="submit" class="btn btn-primary">Guardar</button>
+            <button type="button" class="btn btn-outline" @click="editando = false">Cancelar</button>
         </form>
+        {% if error_fila %}<p class="mt-1 text-xs text-red-700" role="alert">{{ error_fila }}</p>{% endif %}
         {% else %}
-        {{ linea.valor_real | clp }}
+        {{ linea.real | clp }}
         {% endif %}
     </td>
-    <td class="td whitespace-nowrap text-right">{{ saldo(linea.saldo) }}</td>
+    <td class="td whitespace-nowrap text-right">{{ saldo(linea.diferencia) }}</td>
     <td class="td whitespace-nowrap text-right text-neutral-500">
         {% if linea.avance is not none %}{{ "%.1f" | format(linea.avance) | replace(".", ",") }} %{% else %}—{% endif %}
     </td>
 </tr>
-{% if totales_oob %}{% include "partials/seguimiento/totales.html" %}{% endif %}
+{% if totales_oob %}
+{% include "partials/seguimiento/totales.html" %}
+{% include "partials/seguimiento/categorias.html" %}
+{% endif %}

@@ -158,8 +158,10 @@ def test_cliente_solo_cambia_en_elaboracion(logged_in_client, session, user):
 @pytest.mark.parametrize(("cambios", "mensaje"), [
     ({"start_date": ""}, "La fecha de inicio es obligatoria."),
     ({"end_date": ""}, "La fecha de término es obligatoria."),
-    ({"start_date": "2025-12-31"}, "La fecha de inicio debe estar dentro de 2026 o 2027"),
-    ({"end_date": "2028-01-01"}, "La fecha de término debe estar dentro de 2026 o 2027"),
+    ({"start_date": "2025-12-31"}, "La fecha de inicio debe estar entre el 01/01/2026 y el 31/12/2027."),
+    ({"end_date": "2028-01-01"}, "La fecha de término debe estar entre el 01/01/2026 y el 31/12/2027."),
+    # Año imposible de leer (5 dígitos): mismo rango explicado, no un error genérico
+    ({"start_date": "20266-01-01"}, "La fecha de inicio no es válida: debe estar entre el 01/01/2026 y el 31/12/2027."),
     ({"start_date": "2027-02-01", "end_date": "2027-01-31"}, "no puede ser anterior a la fecha de inicio"),
 ])
 def test_fechas_fuera_del_periodo_se_rechazan(logged_in_client, session, cambios, mensaje):
@@ -181,6 +183,22 @@ def test_formulario_limita_las_fechas_al_periodo(logged_in_client):
     assert 'min="2026-01-01"' in html and 'max="2027-12-31"' in html
 
 
+def test_formulario_explica_el_rango_en_formato_dd_mm_aaaa(logged_in_client):
+    html = logged_in_client.get("/presupuestos/nuevo", headers=HTMX).text
+    # Ayuda bajo cada fecha (mismo estilo que el resto de los campos)
+    assert html.count("Entre el 01/01/2026 y el 31/12/2027 (año actual o siguiente).") >= 2
+    assert "2026/01/01" not in html                      # el formato antiguo, ya no
+    # Mensaje del aviso del navegador (setCustomValidity), igual al del servidor
+    assert 'data-rango="La fecha de inicio debe estar entre el 01/01/2026 y el 31/12/2027."' in html
+    assert 'data-rango="La fecha de término debe estar entre el 01/01/2026 y el 31/12/2027."' in html
+
+
+def test_editar_limita_las_fechas_pero_incluye_la_ya_guardada(logged_in_client, session, user):
+    p = crearPresupuesto(session, id_usuario=user.id, start_date=datetime(2025, 3, 1), end_date=datetime(2025, 6, 1))
+    html = logged_in_client.get(f"/presupuestos/{p.id_presupuesto}/editar", headers=HTMX).text
+    assert 'min="2025-03-01"' in html and 'max="2027-12-31"' in html
+
+
 def test_editar_acepta_fechas_antiguas_que_no_cambiaron(logged_in_client, session, user):
     p = crearPresupuesto(session, id_usuario=user.id, start_date=datetime(2025, 3, 1), end_date=datetime(2025, 6, 1))
     logged_in_client.post(
@@ -194,7 +212,7 @@ def test_editar_acepta_fechas_antiguas_que_no_cambiaron(logged_in_client, sessio
         f"/presupuestos/{p.id_presupuesto}",
         data={"estimate_income": "5", "start_date": "2025-04-01", "end_date": "2025-06-01"}, headers=HTMX,
     )
-    assert "debe estar dentro de 2026 o 2027" in cambio.text
+    assert "debe estar entre el 01/01/2026 y el 31/12/2027" in cambio.text
 
 
 def test_el_periodo_avanza_con_el_anio(monkeypatch):
@@ -208,13 +226,14 @@ def test_el_periodo_avanza_con_el_anio(monkeypatch):
 
 def test_eliminar_borrador_borra_sus_items(logged_in_client, session, user):
     p = crearPresupuesto(session, id_usuario=user.id)
-    apu = crearApu(session, receta=[(crearMaterial(session), 1)])
+    apu = crearApu(session, asignacion=[(crearMaterial(session), 1)])
     agregarItem(session, p, apu, 2)
 
-    logged_in_client.post(f"/presupuestos/{p.id_presupuesto}/eliminar", headers=HTMX)
+    presupuesto_id = p.id_presupuesto  # leer el id ANTES de expirar: luego la fila ya no existe
+    logged_in_client.post(f"/presupuestos/{presupuesto_id}/eliminar", headers=HTMX)
 
     session.expire_all()
-    assert session.get(Presupuesto, p.id_presupuesto) is None
+    assert session.get(Presupuesto, presupuesto_id) is None
     assert session.exec(select(DetallePresupuesto)).first() is None
 
 

@@ -14,9 +14,11 @@ TÉCNICO
     Rutas (lectura: ROLES_PRESUPUESTOS_LECTURA, VIEWER incluido):
       GET  /seguimiento?estado=&q=                     lista por estado
       GET  /seguimiento/{id}                           detalle por ítem
-      POST /seguimiento/{id}/items/{item_id}           guardar valor real (edición)
+      POST /seguimiento/{id}/items/{item_id}           guardar costo real (botón lápiz)
     Al guardar con HTMX se responde la fila actualizada y, fuera de banda
-    (hx-swap-oob), las tarjetas de totales.
+    (hx-swap-oob), las tarjetas de totales y la tabla por categoría.
+    Los cálculos (estimado, real, diferencia, avance) están en
+    app/core/calculos.py: diferenciaCostos / lineaSeguimiento / resumenCostos.
 """
 from urllib.parse import urlencode
 
@@ -26,8 +28,10 @@ from sqlmodel import Session, select
 
 from app.core.calculos import (
     calcularSaldo,
+    lineaSeguimiento,
     lineasSeguimiento,
     recalcularPresupuesto,
+    resumenCostos,
     totalesPorCategoria,
 )
 from app.core.db import getSession
@@ -118,6 +122,7 @@ def _contextoDetalle(session: Session, usuario, presupuesto: Presupuesto) -> dic
         "presupuesto": presupuesto,
         "lineas": lineasSeguimiento(session, presupuesto),
         "categorias": totalesPorCategoria(session, presupuesto),
+        "costos": resumenCostos(presupuesto),
         "etiquetas_estado": ETIQUETAS_ESTADO,
     }
 
@@ -178,10 +183,10 @@ def guardarValorReal(
             error = "El valor real debe ser un monto entero mayor o igual a 0 (CLP)."
 
     if error:
-        flash(request, error, "error")
         if _esHtmx(request) and item is not None and item.id_presupuesto == presupuesto.id_presupuesto:
             session.refresh(item)
-            return _respuestaFila(request, usuario, session, presupuesto, item)
+            return _respuestaFila(request, usuario, session, presupuesto, item, error=error)
+        flash(request, error, "error")
         return RedirectResponse(destino, status_code=303)
 
     item.real_subtotal = monto
@@ -196,25 +201,27 @@ def guardarValorReal(
     return RedirectResponse(f"{destino}#item-{item_id}", status_code=303)
 
 
-def _respuestaFila(request: Request, usuario, session: Session, presupuesto: Presupuesto, item):
-    """Fila del ítem + tarjetas de totales (fuera de banda)."""
+def _respuestaFila(
+    request: Request, usuario, session: Session, presupuesto: Presupuesto, item,
+    error: str | None = None,
+):
+    """Fila del ítem + (fuera de banda) tarjetas de totales y tabla por categoría.
+
+    Así toda la pantalla queda al día con cada cambio, sin recargar. Con
+    `error`, la fila vuelve con la edición abierta y el mensaje debajo.
+    """
     apu = session.get(APU, item.id_apu)
-    linea = {
-        "detalle": item,
-        "apu": apu,
-        "valor_apu": item.subtotal,
-        "valor_real": item.real_subtotal,
-        "saldo": calcularSaldo(item.subtotal, item.real_subtotal),
-        "avance": round(item.real_subtotal / item.subtotal * 100, 1) if item.subtotal else None,
-    }
     return templates.TemplateResponse(
         request=request,
         name="partials/seguimiento/fila.html",
         context={
             "usuario": usuario,
             "presupuesto": presupuesto,
-            "linea": linea,
+            "linea": lineaSeguimiento(item, apu),
+            "costos": resumenCostos(presupuesto),
+            "categorias": totalesPorCategoria(session, presupuesto),
             "totales_oob": True,
+            "error_fila": error,
         },
     )
 

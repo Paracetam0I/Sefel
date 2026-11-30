@@ -30,7 +30,7 @@ def test_seed_apus_crea_el_catalogo_y_es_idempotente(session):
     assert len(apus) == len(SEED_APUS)
     assert any(not a.is_active for a in apus)            # incluye un APU inactivo
     costos = costosApus(session)
-    assert all(costos.get(a.id, 0) > 0 for a in apus)    # todos tienen receta
+    assert all(costos.get(a.id, 0) > 0 for a in apus)    # todos tienen asignación de recursos
     assert len(session.exec(select(Material)).all()) == len(SEED_MATERIALES)
 
 

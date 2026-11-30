@@ -11,7 +11,7 @@ EN SIMPLE
     Estados (ciclo de vida):
       En elaboración (DRAFT) -> Aprobado -> En ejecución -> Terminado
       - En elaboración: se agregan/quitan ítems y los precios siguen a las
-        recetas (si sube un recurso, sube el presupuesto).
+        asignaciones de recursos (si sube un recurso, sube el presupuesto).
       - Al aprobarlo, los precios quedan CONGELADOS (RN-06 del informe) y se
         habilita el Control de Seguimiento (valor real y saldo por ítem).
 
@@ -73,7 +73,7 @@ ESTADOS_SEGUIMIENTO = (
 
 # Desde cada estado, a cuáles se puede pasar. Volver a "En elaboración" solo
 # se permite desde "Aprobado" (antes de empezar la obra) y vuelve a tomar los
-# precios vigentes de las recetas.
+# precios vigentes de las asignaciones de recursos.
 TRANSICIONES = {
     StatusPresupuestos.DRAFT: (StatusPresupuestos.APPROVED,),
     StatusPresupuestos.APPROVED: (StatusPresupuestos.IN_PROGRESS, StatusPresupuestos.DRAFT),
@@ -150,8 +150,10 @@ class Presupuesto(SQLModel, table=True):
             server_default=StatusPresupuestos.DRAFT.value,
         ))
 
-    # Ingreso estimado que se espera obtener del proyecto (CLP)
-    estimate_income: int = Field(nullable=False)
+    # Ingreso estimado que se espera obtener del proyecto (CLP). Ya NO se pide al
+    # crear (0 = sin dato); se puede completar después al editar. El costo
+    # estimado del proyecto es total_cotizado (suma de los APU).
+    estimate_income: int = Field(default=0, nullable=False)
 
     start_date: NaiveDatetime = Field(default=None)
     end_date: NaiveDatetime = Field(default=None)
@@ -275,9 +277,9 @@ class PresupuestoValidacion(_FechasValidacion):
     """Creación. En pantalla, `description` se llama "Nombre".
 
     El código lo asigna el sistema y el cliente se valida aparte
-    (routers/presupuestos.py: _resolverCliente).
+    (routers/presupuestos.py: _resolverCliente). El ingreso estimado no se pide
+    al crear: queda en 0.
     """
-    estimate_income: int = Field(ge=0)
     description: str = Field(min_length=1, max_length=500)
 
     @field_validator("description")
@@ -289,8 +291,11 @@ class PresupuestoValidacion(_FechasValidacion):
 
 
 class PresupuestoEdicionValidacion(_FechasValidacion):
-    """Edición: código y nombre no se cambian; el estado tiene su propio botón."""
-    estimate_income: int = Field(ge=0)
+    """Edición: código y nombre no se cambian; el estado tiene su propio botón.
+
+    El ingreso estimado es opcional: vacío = 0 (el router lo convierte).
+    """
+    estimate_income: int = Field(default=0, ge=0)
 
 
 class PorcentajesValidacion(BaseModel):

@@ -2,7 +2,7 @@
     partials/apu/buscar_resultados.html — Resultados del buscador de APU (detalle del presupuesto).
     EN SIMPLE: cada resultado es un botón; al pulsarlo, HTMX pide
       /api/apu/{id}/autocompletar y rellena #campos-apu con su ficha.
-    `costos` = {id_apu: valor de la receta}. Lo devuelve GET /api/apu/buscar (routers/items.py).
+    `costos` = {id_apu: valor de la asignación de recursos}. Lo devuelve GET /api/apu/buscar (routers/items.py).
 -#}
 {% if apus %}
 <ul class="divide-y divide-gray-100 rounded-lg border border-gray-200 bg-white shadow-sm" role="listbox">
@@ -15,14 +15,14 @@
             hx-get="/api/apu/{{ a.id }}/autocompletar"
             hx-target="#campos-apu"
             hx-swap="innerHTML"
-            {% if not costo %}disabled title="Sin receta (costo $ 0)"{% endif %}
+            {% if not costo %}disabled title="Sin recursos asignados (costo $ 0)"{% endif %}
         >
             <span class="{{ '' if costo else 'opacity-55' }}">
                 <span class="font-semibold">{{ a.code }}</span> · {{ a.name }}
                 {% if a.category %}<span class="block text-xs text-gray-500">{{ a.category }}</span>{% endif %}
             </span>
             <span class="whitespace-nowrap text-right text-gray-500">
-                {% if costo %}{{ costo | clp }} / {{ a.unit }}{% else %}Sin receta{% endif %}
+                {% if costo %}{{ costo | clp }} / {{ a.unit }}{% else %}Sin recursos asignados{% endif %}
             </span>
         </button>
     </li>

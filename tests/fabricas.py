@@ -1,4 +1,4 @@
-"""Fábricas de datos para las pruebas (recursos, APU con receta, clientes, presupuestos).
+"""Fábricas de datos para las pruebas (recursos, APU con su asignación de recursos, clientes, presupuestos).
 
 Uso:
     from tests.fabricas import crearMaterial, crearApu, crearPresupuesto, agregarItem
@@ -54,15 +54,15 @@ def crearApu(
     name: str = "Radier",
     unit: str = "m2",
     category: str | None = "Obra gruesa",
-    receta: list[tuple[Material, float]] | None = None,
+    asignacion: list[tuple[Material, float]] | None = None,
     is_active: bool = True,
 ) -> APU:
-    """APU con su receta: [(material, cantidad), ...]."""
+    """APU con su asignación de recursos: [(material, cantidad), ...]."""
     apu = APU(code=code, name=name, unit=unit, category=category, is_active=is_active)
     session.add(apu)
     session.commit()
     session.refresh(apu)
-    for material, cantidad in receta or []:
+    for material, cantidad in asignacion or []:
         session.add(DetalleAPU(id_apu=apu.id, id_material=material.id, cantidad=cantidad))
     session.commit()
     return apu
@@ -101,7 +101,7 @@ def crearPresupuesto(
 
 
 def agregarItem(session: Session, presupuesto: Presupuesto, apu: APU, cantidad: float) -> DetallePresupuesto:
-    """Agrega un ítem y recalcula (si el presupuesto está en elaboración toma el costo de la receta)."""
+    """Agrega un ítem y recalcula (si el presupuesto está en elaboración toma el costo de la asignación de recursos)."""
     item = DetallePresupuesto(
         id_presupuesto=presupuesto.id_presupuesto, id_apu=apu.id, unit=apu.unit,
         cantidad=cantidad, estimated_unit_cost=0, subtotal=0,

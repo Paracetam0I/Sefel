@@ -87,7 +87,7 @@
                             {% for e in p.transiciones %}
                             <form hx-post="/presupuestos/{{ p.id_presupuesto }}/estado"
                                   hx-target="#contenido-presupuesto" hx-swap="innerHTML"
-                                  {% if e.value == "APPROVED" %}hx-confirm="Al aprobar {{ p.code }} se congelan sus precios: ya no cambiarán aunque cambie la Base de Datos. ¿Aprobar?"{% elif e.value == "DRAFT" %}hx-confirm="Volver a En elaboración descongela los precios y toma los valores actuales de las recetas. ¿Continuar?"{% endif %}>
+                                  {% if e.value == "APPROVED" %}hx-confirm="Al aprobar {{ p.code }} se congelan sus precios: ya no cambiarán aunque cambie la Base de Datos. ¿Aprobar?"{% elif e.value == "DRAFT" %}hx-confirm="Volver a En elaboración descongela los precios y toma los valores actuales de las asignaciones de recursos. ¿Continuar?"{% endif %}>
                                 <input type="hidden" name="nuevo_estado" value="{{ e.value }}">
                                 <input type="hidden" name="q"      value="{{ q }}">
                                 <input type="hidden" name="estado" value="{{ estado }}">
@@ -111,8 +111,8 @@
                     {% endif %}
                 </td>
 
-                <td class="td whitespace-nowrap text-right text-neutral-700">{{ p.estimate_income | clp }}</td>
-                <td class="td whitespace-nowrap text-right text-neutral-700" title="Suma de los APU (cantidad × valor de la receta)">
+                <td class="td whitespace-nowrap text-right text-neutral-700">{{ p.estimate_income | clp if p.estimate_income else "—" }}</td>
+                <td class="td whitespace-nowrap text-right text-neutral-700" title="Suma de los APU (cantidad × valor de la asignación de recursos)">
                     {{ p.total_cotizado | clp }}
                 </td>
                 <td class="td whitespace-nowrap text-right font-bold text-sefel-black" title="Total con IVA">

@@ -5,10 +5,10 @@ detalle_presupuesto.py — Ítems (líneas) de un presupuesto.
 EN SIMPLE
     Si el presupuesto es una boleta, cada DetallePresupuesto es una línea:
     "Radier e=10 cm — 120,5 m2 — $ 18.340 c/u — subtotal $ 2.209.970".
-    Une un Presupuesto con un APU (receta).
+    Une un Presupuesto con un APU (asignación de recursos).
 
     - Valor del APU (estimated_unit_cost): mientras el presupuesto está "En
-      elaboración" se actualiza solo con el costo de la receta. Al aprobarlo
+      elaboración" se actualiza solo con el costo de la asignación de recursos. Al aprobarlo
       queda CONGELADO (RN-06): si después sube un recurso, el presupuesto
       aprobado no cambia.
     - Valor real (real_subtotal): lo ingresa SEFEL en el Control de
@@ -71,7 +71,7 @@ class DetallePresupuesto(SQLModel, table=True):
     unit: str = Field(max_length=30, nullable=False)   # copia de APU.unit
     cantidad: float = Field(default=1, nullable=False, gt=0)
 
-    # Valor unitario del APU (costo de la receta; congelado al aprobar)
+    # Valor unitario del APU (costo de la asignación de recursos; congelado al aprobar)
     estimated_unit_cost: int = Field(nullable=False, ge=0)
     subtotal: int = Field(nullable=False, ge=0)             # cantidad * estimated_unit_cost
 

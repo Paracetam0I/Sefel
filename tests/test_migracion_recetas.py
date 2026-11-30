@@ -1,4 +1,4 @@
-"""Migración b8d4f2a61c37: de APU con precio fijo a recetas, clientes y estados nuevos."""
+"""Migración b8d4f2a61c37: de APU con precio fijo a asignaciones de recursos, clientes y estados nuevos."""
 from alembic import command
 from sqlalchemy import text
 from sqlmodel import Session, select
@@ -49,7 +49,7 @@ def test_migra_costos_clientes_y_estados(bd_temporal):  # noqa: F811
     command.upgrade(config, "head")
 
     with Session(bd_temporal) as s:
-        # 1. Cada APU con precio conserva su costo mediante una receta de 1 recurso
+        # 1. Cada APU con precio conserva su costo mediante una asignación de recursos de 1 recurso
         assert costosApus(s) == {1: 850_000, 2: 95_000}
         assert {m.code for m in s.exec(select(Material)).all()} == {"MAT-0001", "MAT-0002"}
         assert s.get(APU, 3).is_active is False

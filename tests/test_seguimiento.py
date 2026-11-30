@@ -13,7 +13,7 @@ APROBADO = StatusPresupuestos.APPROVED
 
 @pytest.fixture
 def apu(session):
-    return crearApu(session, receta=[(crearMaterial(session, "Hormigón", 10_000), 1)])
+    return crearApu(session, asignacion=[(crearMaterial(session, "Hormigón", 10_000), 1)])
 
 
 @pytest.fixture

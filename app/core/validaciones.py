@@ -107,12 +107,26 @@ def _fueraDeRango(valor: date | datetime, previa: date | datetime | None) -> boo
     return not (fechaMinima() <= _comoFecha(valor) <= fechaMaxima())
 
 
+def textoFecha(valor: date) -> str:
+    """date -> "dd/mm/aaaa", el formato que ve el usuario en toda la app."""
+    return valor.strftime("%d/%m/%Y")
+
+
+def mensajeRangoFechas(etiqueta: str = "La fecha") -> str:
+    """Mensaje único del rango permitido, igual en el servidor y en el navegador.
+
+    Ej.: "La fecha de inicio debe estar entre el 01/01/2026 y el 31/12/2027."
+    """
+    return f"{etiqueta} debe estar {textoRangoFechas()}."
+
+
+def textoRangoFechas() -> str:
+    """"entre el 01/01/2026 y el 31/12/2027" (año actual o siguiente)."""
+    return f"entre el {textoFecha(fechaMinima())} y el {textoFecha(fechaMaxima())}"
+
+
 def _mensajeRango(etiqueta: str) -> str:
-    minimo, maximo = fechaMinima(), fechaMaxima()
-    return (
-        f"{etiqueta} debe estar dentro de {minimo.year} o {maximo.year} "
-        f"(entre el {minimo.strftime('%d/%m/%Y')} y el {maximo.strftime('%d/%m/%Y')})."
-    )
+    return mensajeRangoFechas(etiqueta)
 
 
 def validarFechaInicio(
@@ -204,9 +218,17 @@ class _ReglasHtml(dict):
 
     def __getitem__(self, clave):
         if clave == "fecha_min":
-            return fechaMinima().isoformat()
+            return fechaMinima().isoformat()        # "2026-01-01" (atributo min)
         if clave == "fecha_max":
-            return fechaMaxima().isoformat()
+            return fechaMaxima().isoformat()        # "2027-12-31" (atributo max)
+        if clave == "fecha_min_texto":
+            return textoFecha(fechaMinima())        # "01/01/2026" (lo que se lee)
+        if clave == "fecha_max_texto":
+            return textoFecha(fechaMaxima())        # "31/12/2027"
+        if clave == "fecha_inicio_mensaje":
+            return mensajeRangoFechas("La fecha de inicio")
+        if clave == "fecha_termino_mensaje":
+            return mensajeRangoFechas("La fecha de término")
         return super().__getitem__(clave)
 
     def get(self, clave, defecto=None):
@@ -222,6 +244,11 @@ REGLAS_HTML = _ReglasHtml({
         "patron": PATRON_HTML_TEXTO_PUNTUACION,
         "ayuda": AYUDA_TEXTO_PUNTUACION,
     },
-    "fecha_min": None,   # se calcula al leer (ver __getitem__)
+    # Se calculan al leer (ver __getitem__): el rango avanza solo al cambiar de año
+    "fecha_min": None,
     "fecha_max": None,
+    "fecha_min_texto": None,
+    "fecha_max_texto": None,
+    "fecha_inicio_mensaje": None,
+    "fecha_termino_mensaje": None,
 })
