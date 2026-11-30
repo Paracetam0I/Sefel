@@ -1,6 +1,6 @@
 # SEFEL · Presupuestación y precios unitarios
 
-Herramienta de escritorio de **SEFEL Ingeniería & Construcción** para administrar la base de datos de recursos (materiales, mano de obra, equipos y herramientas), armar APU (análisis de precios unitarios) como recetas de esos recursos, armar presupuestos con costos cotizados y reales, aplicar gastos generales, utilidad e IVA, y exportar cotizaciones en PDF.
+Herramienta de escritorio de **SEFEL Ingeniería & Construcción** para mantener la **Base de Datos de recursos** (materiales, mano de obra, maquinaria, proveedores), armar los **APU como recetas** de esos recursos, preparar presupuestos que toman el valor de las recetas, aplicar gastos generales, utilidad e IVA, hacer el **seguimiento de costos reales** y exportar cotizaciones en PDF.
 
 **Stack:** FastAPI · SQLModel/SQLAlchemy · Alembic · SQLite · Jinja2 + HTMX + Alpine.js · Tailwind CSS · ReportLab · pywebview (ventana de escritorio).
 
@@ -136,12 +136,14 @@ Todas las seeds son **idempotentes**: se identifican por código/usuario y no du
 
 ```powershell
 python -m scripts.seed_admin          # 4 usuarios de prueba (--create-tables crea las tablas; --update-passwords resetea claves)
-python -m scripts.seed_apus           # 29 recursos de la base de datos + 17 APU con su receta (un recurso y un APU inactivos)
-python -m scripts.seed_presupuestos   # 3 presupuestos con ítems y porcentajes (siembra los APU si faltan)
+python -m scripts.seed_materiales     # Base de Datos: 36 recursos en 4 categorías
+python -m scripts.seed_apus           # 17 APU con su receta (siembra la Base de Datos si falta; uno inactivo)
+python -m scripts.seed_presupuestos   # 3 presupuestos con clientes, ítems y porcentajes (siembra lo anterior si falta)
 ```
 
-- **Base de datos y APU** (`scripts/seed_apus.py`): recursos en las 4 categorías fijas y APU de obras preliminares, movimiento de tierra, obra gruesa, pavimentos, terminaciones, instalaciones y obras finales. El costo de cada APU no se siembra: se calcula con su receta.
-- **Presupuestos** (`scripts/seed_presupuestos.py`): `PRE-2026-001` (activo), `PRE-2026-002` (borrador) y `PRE-2026-003` (cerrado), a nombre del usuario `presupuestos` (o del primer ADMIN). Sus totales se calculan con la misma lógica que la app. Requiere haber corrido `seed_admin`.
+- **Base de Datos** (`scripts/seed_materiales.py`): materiales, recurso humano (hh), maquinaria y equipo, y proveedores/subcontratos con precios referenciales.
+- **APU** (`scripts/seed_apus.py`): obras preliminares, movimiento de tierra, obra gruesa, pavimentos, terminaciones, instalaciones y obras finales; cada uno con su receta.
+- **Presupuestos** (`scripts/seed_presupuestos.py`): `PRE-2026-001` (en ejecución, con 60 % de avance real), `PRE-2026-002` (en elaboración) y `PRE-2026-003` (terminado, con 4 % de sobrecosto), a nombre del usuario `presupuestos` (o del primer ADMIN). Requiere haber corrido `seed_admin`.
 
 Para tenerlo todo de una vez: `python -m scripts.iniciar --demo`.
 
@@ -179,44 +181,56 @@ Los roles por módulo están en `app/core/permisos.py` y se validan en el **back
 | Módulo | Roles con acceso |
 |---|---|
 | Dashboard | Todos los autenticados (cada bloque según el rol) |
-| Base de datos (recursos) | `MATERIALS`, `BOTH`, `ADMIN` |
+| Base de Datos | `MATERIALS`, `BOTH`, `ADMIN` |
 | APU (recetas) | `MATERIALS`, `BOTH`, `ADMIN` |
 | Presupuestos | `BUDGETS`, `BOTH`, `ADMIN` (todo) · `VIEWER` (solo ver y exportar) |
+| Seguimiento | `BUDGETS`, `BOTH`, `ADMIN` (registrar valores reales) · `VIEWER` (solo ver) |
 | Usuarios | `ADMIN` |
 
 No hay exclusividad por creador: los roles de edición trabajan sobre todos los presupuestos. El detalle de cada ruta y cómo responde (página, HTMX o API) está en [`docs/rutas.md`](docs/rutas.md).
 
 ## 8. Cómo funciona
 
-### Costos cotizados y reales
-- **Base de datos** (`/base-datos`, tabla `materiales`): cada recurso tiene categoría fija (Materiales, Mano de obra, Equipos o Herramientas), `unit_cost` (precio cotizado) y `real_unit_cost` (costo real; si se deja vacío, parte igual al cotizado). Un recurso no se elimina: se desactiva, y un recurso inactivo no se puede agregar a un APU.
-- **APU** (`/apu/{id}`, tabla `detalles_apu`): es una receta. No guarda costo: su **CDU** = suma de `cantidad × precio` de cada recurso (cada parcial redondeado al peso), cotizado y real, con subtotales por categoría. Si cambia el precio de un recurso, el CDU cambia solo.
-- **Ítems del presupuesto:** al agregar un APU se copia su CDU (cotizado y real); no se ingresa a mano. Si después cambia un recurso, el presupuesto no se mueve hasta usar **Actualizar precio** en el ítem. El costo real del ítem se puede editar; el servidor calcula `subtotal = cantidad × cotizado` y `real_subtotal = cantidad × real`. Se agregan y editan en `/presupuestos/{id}/items/nuevo` (ícono **+** en el listado).
+### Base de Datos, APU (recetas) y presupuestos
+```text
+Base de Datos (recursos)  ──<  Receta (DetalleAPU)  >──  APU  ──<  Ítems del presupuesto  >──  Presupuesto ──> Cliente
+ MAT-0001 Cemento $6.490      0,35 saco por m2            Radier  $14.530 / m2   120,5 m2              PRE-2026-001
+```
+- **Base de Datos** (`/base-datos`): cada recurso tiene una **categoría fija** (Materiales, Recurso humano, Maquinaria y equipo, Proveedores y subcontratos), un **código correlativo** por categoría (`MAT-0001`, `RH-0001`, `MAQ-0001`, `PROV-0001`), unidad y costo unitario. No se repite un nombre en la misma categoría y, una vez creado, **código, nombre y categoría no se modifican** (sí unidad, costo y descripción). No se borra: se desactiva.
+- **APU** (`/apu`, receta en `/apu/{id}`): ya no tiene precio escrito. Su **costo unitario = Σ (cantidad × costo unitario del recurso)** de su receta, calculado al vuelo (`app/core/calculos.py`). Si al crearlo se deja el código vacío se asigna `APU-0001`…; el código y el nombre no se modifican después.
+- **Presupuestos**: el código lo asigna el sistema (`PRE-<año>-<NNN>`). El cliente se busca y elige (si hay varios con el mismo nombre aparecen todos con su RUT) o se crea en el mismo formulario. Los ítems se agregan desde el detalle del presupuesto (código o nombre en el listado): se elige un APU y se indica la cantidad (acepta decimales); el valor unitario es el de la receta.
+- **Precios congelados (RN-06):** mientras el presupuesto está *En elaboración* sus ítems siguen el costo vigente de las recetas (cambiar un recurso o una receta recalcula esos presupuestos). Al **aprobarlo** los valores quedan fijos.
+
+### Estados y seguimiento
+`En elaboración (DRAFT) → Aprobado (APPROVED) → En ejecución (IN_PROGRESS) → Terminado (FINISHED)`. Desde *Aprobado* se puede volver a *En elaboración* (descongela) y desde *Terminado* a *En ejecución*. Solo se eliminan presupuestos en elaboración (sus ítems se borran en cascada).
+
+El **Control de Seguimiento** (`/seguimiento`, una pestaña por estado) muestra, por cada APU del presupuesto, el **valor del APU** (congelado), el **valor real** que registra SEFEL y el **saldo = valor del APU − valor real** (negativo = sobrecosto).
 
 ### Porcentajes y totales del presupuesto
-Se recalculan en `app/core/calculos.py` cada vez que cambia un ítem o un porcentaje, con el formato de la cotización:
+Se recalculan en `app/core/calculos.py` cada vez que cambia un ítem, una receta en elaboración o un porcentaje:
 
 | Concepto | Cálculo |
 |---|---|
-| Costo directo | Costo directo fijo si es > 0; si no, `total_real` (suma de subtotales reales) |
-| Gastos generales | Costo directo × % GG |
+| Costo directo | Suma de los ítems: cantidad × valor del APU |
+| Costos indirectos (gastos generales) | Costo directo × % GG |
 | Utilidad | Costo directo × % utilidad |
-| Neto | Costo directo + GG + utilidad (o el costo neto fijo, si es > 0) |
+| Neto | Costo directo + GG + utilidad (o el precio neto acordado, si es > 0) |
 | IVA | Neto × % IVA |
 | **Total** | Neto + IVA |
 
-Los porcentajes (0–100) y los montos fijos se editan con el botón **%** del listado, que también muestra los totales por categoría de APU.
+Ya no existen los campos manuales de "costo directo" e "indirecto": se calculan solos. Los porcentajes (0–100) se editan con el botón **%** del listado mientras el presupuesto está en elaboración.
 
 ### Validaciones (creación y edición)
 Las reglas viven en `app/core/validaciones.py`: el backend las aplica siempre y los formularios usan los mismos patrones (`REGLAS_HTML`).
 
 | Campo | Regla |
 |---|---|
-| Código de APU y de presupuesto | Letras (con tildes y ñ), números, espacios, `-` y `_`; se guarda **siempre en MAYÚSCULAS** (`pre-01` → `PRE-01`) |
+| Código de APU | Opcional (vacío = correlativo); letras (con tildes y ñ), números, espacios, `-` y `_`; **siempre en MAYÚSCULAS** |
+| Código de recurso y de presupuesto | Los asigna el sistema (correlativos) |
 | Nombre y categoría de APU | Letras (con tildes y ñ), números, espacios, `-` y `_` |
-| Cliente y Nombre del presupuesto | Lo anterior, más `.` y `,` (p. ej. "Constructora Andes Ltda.") |
-| Fecha de inicio | Obligatoria; no antes del 01/01/2026 |
-| Fecha de término | Obligatoria; no antes del inicio ni después del 31/12/2500 |
+| Nombre de recurso, cliente y nombre del presupuesto | Lo anterior, más `.` y `,` (p. ej. "Constructora Andes Ltda.") |
+| Cantidades (recetas e ítems) | Número > 0, acepta coma o punto decimal (hasta 4 decimales) |
+| Fechas de inicio y término | Obligatorias, **solo del año en curso o del siguiente** (el rango avanza solo cada 1 de enero); el término no antes del inicio. Al editar, una fecha que no se cambió se acepta aunque sea de un año anterior |
 
 En pantalla, el campo `description` del presupuesto se llama **Nombre** (en la base de datos conserva su nombre).
 
@@ -225,7 +239,7 @@ En pantalla, el campo `description` del presupuesto se llama **Nombre** (en la b
 - Los avisos ("APU creado correctamente.", etc.) aparecen **al instante** como notificaciones flotantes. El middleware `NotificacionesHtmx` (`app/core/flash.py`) los envía en la misma respuesta HTMX.
 
 ### Exportar a PDF
-El botón **Exportar** de Presupuestos abre un selector; el servidor genera la cotización con ReportLab (`app/core/pdf_presupuesto.py`) y la descarga como `presupuesto-<id>-<aaaa-mm-dd>.pdf`. Los ítems muestran el costo real (la base de los porcentajes). Los datos de la empresa se configuran en `DATOS_EMPRESA` (`app/core/config.py`).
+El botón **Exportar** de Presupuestos abre un selector; el servidor genera la cotización con ReportLab (`app/core/pdf_presupuesto.py`) y la descarga como `presupuesto-<id>-<aaaa-mm-dd>.pdf`. Los ítems muestran el valor de cada APU (la base de los porcentajes). Los datos de la empresa se configuran en `DATOS_EMPRESA` (`app/core/config.py`).
 
 En la **app de escritorio** (pywebview), la descarga del navegador no funciona: WebView2 cancela las descargas si no se habilitan. Por eso el botón pide el PDF al servidor y `client.py` (`ApiEscritorio.guardarPdf`) abre el diálogo nativo de guardado en la carpeta Descargas y avisa "PDF guardado en …" o "No se pudo guardar el PDF". En el navegador se descarga como siempre.
 
@@ -249,6 +263,16 @@ python -m alembic upgrade head
 python -m alembic current
 ```
 
+### Migración a recetas (`b8d4f2a61c37`)
+Crea `material`, `detalle_apu` y `cliente`, y recrea `apu`, `presupuesto` y `detalle_presupuesto`. Para no perder datos:
+- Cada APU con precio recibe un recurso `"<nombre> (<código>)"` con su costo cotizado y una receta de 1 unidad: **su costo queda igual**. Reemplázalo después por la receta real.
+- Se crea un cliente por cada nombre distinto de los presupuestos y se enlazan.
+- Estados: `ACTIVE` → En ejecución, `CLOSE` → Terminado, `DRAFT` → En elaboración.
+- El valor real se conserva en los presupuestos activos/cerrados; en los borradores queda en 0.
+- Los totales se recalculan con la base nueva (costo directo = suma de los APU); los presupuestos que tenían un "costo directo fijo" cambian de total.
+
+Se aplica sola al abrir la app (o con `python -m alembic upgrade head`). **Respalda `sefel.db` antes.** Tiene `downgrade` (vuelve al esquema anterior con el costo de cada receta como precio del APU).
+
 ### Consideraciones
 - Todo modelo nuevo debe importarse en `alembic/env.py` y en `app/models/__init__.py`.
 - `env.py` usa `render_as_batch=True` (SQLite no soporta `ALTER TABLE` completo) y apaga las claves foráneas solo mientras migra, porque el modo batch recrea tablas.
@@ -269,7 +293,7 @@ python -m scripts.generate -d -y     # sin preguntar
 Usan SQLite en memoria (o archivos temporales): **no tocan** la base de datos real.
 
 ```powershell
-python -m pytest -v                                   # todas (250)
+python -m pytest -v                                   # todas
 python -m pytest tests/test_auth.py -v                # login y roles
 python -m pytest tests/test_permisos_seguridad.py -v  # permisos, bloqueo e inactividad
 python -m pytest tests/test_costos_presupuesto.py -v  # costos, porcentajes y totales
@@ -278,6 +302,11 @@ python -m pytest tests/test_seeds_inicio.py -v        # seeds y script de inicio
 python -m pytest tests/test_correcciones_validaciones.py -v  # VIEWER, PDF escritorio, listados, avisos y validaciones
 python -m pytest tests/test_codigos_mayusculas.py -v  # códigos en mayúsculas
 python -m pytest tests/test_bd_red_errores.py -v      # base faltante/errores, WAL y modo red
+python -m pytest tests/test_base_datos.py -v          # Base de Datos de recursos
+python -m pytest tests/test_receta_apu.py -v          # recetas de APU y su costo
+python -m pytest tests/test_presupuestos_clientes.py -v  # códigos, clientes, fechas y eliminación
+python -m pytest tests/test_seguimiento.py -v         # control de seguimiento
+python -m pytest tests/test_migracion_recetas.py -v   # migración de datos antiguos
 ```
 
 Para revisar que `docs/rutas.md` coincide con las rutas reales: `python -m scripts.listar_rutas`.
@@ -321,17 +350,21 @@ app/
 │   ├── bloqueo.py          # Intentos fallidos y auditoría de cuentas
 │   ├── inicializacion.py   # Crear/migrar la BD, detectar una base faltante y asegurar un ADMIN
 │   ├── errores_bd.py       # Explicación de cada error de base de datos
-│   ├── calculos.py         # Subtotales, porcentajes y totales
+│   ├── calculos.py         # Costo de recetas, subtotales, porcentajes, totales y saldo
+│   ├── codigos.py          # Códigos correlativos (MAT-0001, APU-0001, PRE-2026-001)
 │   ├── pdf_presupuesto.py  # Cotización en PDF (ReportLab)
-│   └── routers/            # admin, apu, items, presupuestos, dashboard
-├── models/                 # User, APU, Presupuesto, DetallePresupuesto, AuditoriaCuenta
+│   └── routers/            # admin, materiales (Base de Datos), apu, detalle_apu (receta),
+│                           # presupuestos, items, clientes, seguimiento, dashboard
+├── models/                 # Material, APU, DetalleAPU, Cliente, Presupuesto, DetallePresupuesto,
+│                           # User, AuditoriaCuenta
 ├── templates/              # Páginas y fragmentos HTMX
 └── static/                 # CSS compilado, JS (HTMX + Alpine), imágenes
 alembic/                    # Migraciones
 scripts/
 ├── iniciar.py              # Inicio: BD, admin, puerto y ventana
 ├── seed_admin.py           # Usuarios de prueba
-├── seed_apus.py            # Catálogo de APU de ejemplo
+├── seed_materiales.py      # Base de Datos de recursos de ejemplo
+├── seed_apus.py            # Catálogo de APU (recetas) de ejemplo
 ├── seed_presupuestos.py    # Presupuestos de ejemplo
 ├── generate.py             # Crear/recrear tablas sin Alembic
 └── listar_rutas.py         # Lista las rutas de la app

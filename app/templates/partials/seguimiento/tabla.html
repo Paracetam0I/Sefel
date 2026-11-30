@@ -1,0 +1,79 @@
+{#
+    partials/seguimiento/tabla.html — Pestañas por estado + buscador + tabla + totales.
+-#}
+{% from "partials/ui.html" import icono, stat_card, estado_badge, saldo %}
+
+<nav class="flex flex-wrap gap-2 border-b border-gray-100 p-5" aria-label="Estados"
+     hx-target="#contenido-seguimiento" hx-swap="innerHTML">
+    <a href="/seguimiento{{ '?q=' ~ q if q else '' }}" hx-get="/seguimiento{{ '?q=' ~ q if q else '' }}"
+       class="btn {{ 'btn-primary' if not estado else 'btn-outline' }}">Todos ({{ total_todos }})</a>
+    {% for e in estados %}
+    {% set url = "/seguimiento?estado=" ~ e ~ ("&q=" ~ q if q else "") %}
+    <a href="{{ url }}" hx-get="{{ url }}"
+       class="btn {{ 'btn-primary' if estado == e else 'btn-outline' }}">
+        {{ etiquetas_estado[e] }} ({{ conteo[e] }})
+    </a>
+    {% endfor %}
+</nav>
+
+<form class="flex flex-wrap items-center gap-3 px-5 pt-5" role="search"
+      hx-get="/seguimiento" hx-target="#contenido-seguimiento" hx-swap="innerHTML">
+    <input type="hidden" name="estado" value="{{ estado }}">
+    <div class="relative min-w-64 flex-1">
+        <span class="pointer-events-none absolute inset-y-0 left-3.5 flex items-center text-neutral-400">{{ icono("buscar") }}</span>
+        <input id="q-seguimiento" type="search" name="q" value="{{ q }}" placeholder="Buscar por código, nombre o cliente…" class="field w-full pl-10"
+               hx-get="/seguimiento" hx-target="#contenido-seguimiento" hx-swap="innerHTML"
+               hx-trigger="keyup changed delay:400ms, search" hx-include="closest form">
+    </div>
+</form>
+
+<section class="grid grid-cols-2 gap-5 p-5 lg:grid-cols-4" aria-label="Totales">
+    {{ stat_card("Presupuestos", totales.cantidad, etiquetas_estado[estado] if estado else "Aprobados, en ejecución y terminados") }}
+    {{ stat_card("Valor de los APU", totales.valor_apu | clp, "Costo directo presupuestado") }}
+    {{ stat_card("Valor real", totales.valor_real | clp, "Gastado según SEFEL") }}
+    {{ stat_card("Saldo", totales.saldo | clp, "Sobrecosto" if totales.saldo < 0 else "Disponible") }}
+</section>
+
+<div class="overflow-x-auto">
+    <table class="w-full min-w-[64rem] text-left">
+        <thead class="border-y border-gray-100 bg-gray-50">
+            <tr>
+                <th class="th">Código</th>
+                <th class="th">Nombre</th>
+                <th class="th">Cliente</th>
+                <th class="th">Estado</th>
+                <th class="th text-right">Valor APU</th>
+                <th class="th text-right">Valor real</th>
+                <th class="th text-right">Saldo</th>
+                <th class="th text-right">Avance</th>
+            </tr>
+        </thead>
+        <tbody class="divide-y divide-gray-100">
+            {% for p in presupuestos %}
+            <tr class="hover:bg-gray-50/70">
+                <td class="td whitespace-nowrap text-neutral-500">
+                    <a href="/seguimiento/{{ p.id_presupuesto }}" class="hover:text-sefel-red hover:underline">{{ p.code }}</a>
+                </td>
+                <td class="td max-w-xs truncate font-bold text-sefel-black" title="{{ p.description }}">
+                    <a href="/seguimiento/{{ p.id_presupuesto }}" class="hover:text-sefel-red hover:underline">{{ p.description }}</a>
+                </td>
+                <td class="td text-neutral-700">{{ p.client_name }}</td>
+                <td class="td whitespace-nowrap">{{ estado_badge(p.status) }}</td>
+                <td class="td whitespace-nowrap text-right">{{ p.total_cotizado | clp }}</td>
+                <td class="td whitespace-nowrap text-right">{{ p.total_real | clp }}</td>
+                <td class="td whitespace-nowrap text-right">{{ saldo(p.saldo) }}</td>
+                <td class="td whitespace-nowrap text-right text-neutral-500">
+                    {% if p.total_cotizado %}{{ "%.1f" | format(p.total_real / p.total_cotizado * 100) | replace(".", ",") }} %{% else %}—{% endif %}
+                </td>
+            </tr>
+            {% else %}
+            <tr>
+                <td colspan="8" class="td py-10 text-center text-neutral-500">
+                    No hay presupuestos {{ ("«" ~ etiquetas_estado[estado] ~ "»") if estado else "con seguimiento" }}{{ " que coincidan con la búsqueda" if q }}.
+                    Los presupuestos entran aquí al aprobarlos.
+                </td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</div>

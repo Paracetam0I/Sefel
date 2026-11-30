@@ -1,162 +1,145 @@
-"""Pestaña "Base de datos": recursos con categorías fijas y precio unitario."""
+"""Base de Datos de recursos: categorías fijas, código correlativo, nombres únicos por
+categoría, campos bloqueados al editar y recálculo de presupuestos en elaboración."""
+import json
+
 import pytest
 from sqlmodel import select
 
-from app.core.routers.materiales import _validar
-from app.models.material import CATEGORIAS_RECURSO, CategoriaRecurso, Material
+from app.models.material import CategoriaRecurso, Material
+from app.models.presupuesto import StatusPresupuestos
 from app.models.user import UserRole
-
-HTMX = {"HX-Request": "true"}
+from tests.fabricas import HTMX, agregarItem, crearApu, crearMaterial, crearPresupuesto, loginComo
 
 
 def datosRecurso(**cambios):
-    datos = {
-        "code": "mat-001", "name": "Cemento saco 25 kg", "unit": "saco",
-        "category": "Materiales", "unit_cost": "5200", "real_unit_cost": "",
-        "description": "",
-    }
+    datos = {"name": "Cemento saco 25 kg", "category": "MATERIALES", "unit": "saco",
+             "unit_cost": "6490", "description": ""}
     datos.update(cambios)
     return datos
 
 
-def nuevoRecurso(session, code="MAT-001", **campos):
-    material = Material(
-        code=code, name=campos.pop("name", "Cemento"), unit=campos.pop("unit", "saco"),
-        category=campos.pop("category", CategoriaRecurso.MATERIALES),
-        unit_cost=campos.pop("unit_cost", 5200), real_unit_cost=campos.pop("real_unit_cost", 5200),
-        **campos,
-    )
-    session.add(material)
-    session.commit()
-    session.refresh(material)
-    return material
+def test_crear_asigna_codigo_correlativo_por_categoria(logged_in_client, session):
+    logged_in_client.post("/base-datos", data=datosRecurso(), headers=HTMX)
+    logged_in_client.post("/base-datos", data=datosRecurso(name="Arena"), headers=HTMX)
+    logged_in_client.post("/base-datos", data=datosRecurso(name="Jornal", category="RECURSO_HUMANO", unit="hh"), headers=HTMX)
+
+    codigos = dict(session.exec(select(Material.name, Material.code)).all())
+    assert codigos == {"Cemento saco 25 kg": "MAT-0001", "Arena": "MAT-0002", "Jornal": "RH-0001"}
 
 
-# Categorías fijas
-# ==========================================
-
-def test_las_categorias_son_fijas_y_las_del_informe():
-    assert CATEGORIAS_RECURSO == ["Materiales", "Mano de obra", "Equipos", "Herramientas"]
-
-
-@pytest.mark.parametrize("categoria", ["", "Obra gruesa", "materiales"])
-def test_rechaza_categorias_fuera_de_la_lista(categoria):
-    _, error = _validar(datosRecurso(category=categoria))
-    assert error.startswith("Selecciona una categoría")
+def test_crear_responde_la_tabla_y_cierra_el_modal(logged_in_client):
+    respuesta = logged_in_client.post("/base-datos", data=datosRecurso(), headers=HTMX)
+    assert respuesta.headers["HX-Retarget"] == "#contenido-base-datos"
+    assert respuesta.headers["HX-Trigger-After-Settle"] == "cerrar-modal-base-datos"
+    assert "MAT-0001" in respuesta.text and "fila-nueva" in respuesta.text
 
 
-def test_el_formulario_ofrece_solo_las_categorias_fijas(logged_in_client):
-    html = logged_in_client.get("/base-datos/nuevo", headers=HTMX).text
-    for categoria in CATEGORIAS_RECURSO:
-        assert f'<option value="{categoria}"' in html
-    assert html.count("<option value=") == len(CATEGORIAS_RECURSO) + 1   # + "Selecciona"
+@pytest.mark.parametrize("nombre", ["Cemento saco 25 kg", "cemento SACO 25 KG", "  Cemento saco 25 kg "])
+def test_no_permite_nombre_repetido_en_la_misma_categoria(logged_in_client, session, nombre):
+    logged_in_client.post("/base-datos", data=datosRecurso(), headers=HTMX)
+    respuesta = logged_in_client.post("/base-datos", data=datosRecurso(name=nombre), headers=HTMX)
+    assert "No se puede duplicar" in respuesta.text
+    assert len(session.exec(select(Material)).all()) == 1
 
 
-# CRUD
-# ==========================================
-
-def test_crear_recurso(logged_in_client, session):
-    response = logged_in_client.post("/base-datos", data=datosRecurso(), follow_redirects=False)
-
-    assert response.status_code == 303
-    material = session.exec(select(Material)).one()
-    assert material.code == "MAT-001"                  # código en mayúsculas
-    assert material.category == CategoriaRecurso.MATERIALES
-    assert (material.unit_cost, material.real_unit_cost) == (5200, 5200)
-    assert material.is_active
+def test_mismo_nombre_en_otra_categoria_si_se_permite(logged_in_client, session):
+    logged_in_client.post("/base-datos", data=datosRecurso(name="Topógrafo"), headers=HTMX)
+    logged_in_client.post("/base-datos", data=datosRecurso(name="Topógrafo", category="PROVEEDORES"), headers=HTMX)
+    assert len(session.exec(select(Material)).all()) == 2
 
 
-def test_crear_recurso_por_htmx_refresca_el_listado(logged_in_client, session):
-    response = logged_in_client.post("/base-datos", data=datosRecurso(), headers=HTMX)
-
-    assert response.headers["HX-Retarget"] == "#contenido-base-datos"
-    assert response.headers["HX-Trigger-After-Settle"] == "cerrar-modal-material"
-    assert "fila-nueva" in response.text and "MAT-001" in response.text
-
-
-def test_rechaza_codigo_duplicado(logged_in_client, session):
-    nuevoRecurso(session)
-
-    response = logged_in_client.post("/base-datos", data=datosRecurso(code="mat-001"))
-
-    assert response.status_code == 400
-    assert "Ya existe un recurso con ese código" in response.text
+@pytest.mark.parametrize("categoria", ["", "Cliente", "OTRA", "materiales"])
+def test_categoria_debe_ser_de_la_lista_fija(logged_in_client, session, categoria):
+    respuesta = logged_in_client.post("/base-datos", data=datosRecurso(category=categoria), headers=HTMX)
+    assert "Selecciona una categoría de la lista." in respuesta.text
+    assert session.exec(select(Material)).first() is None
 
 
-@pytest.mark.parametrize(("campo", "valor", "mensaje"), [
-    ("unit_cost", "-1", "El precio unitario no puede ser negativo."),
-    ("unit_cost", "abc", "El precio unitario debe ser un número entero."),
-    ("name", " ", "El nombre es obligatorio y no puede estar vacío."),
-    ("unit", "A" * 31, "La unidad no puede superar los 30 caracteres."),
+@pytest.mark.parametrize(("cambios", "mensaje"), [
+    ({"unit_cost": "-1"}, "no puede ser negativo"),
+    ({"unit_cost": "abc"}, "debe ser un número entero"),
+    ({"name": " "}, "El nombre es obligatorio"),
+    ({"unit": ""}, "La unidad es obligatoria"),
 ])
-def test_validaciones(campo, valor, mensaje):
-    _, error = _validar(datosRecurso(**{campo: valor}))
-    assert error == mensaje
+def test_validaciones_al_crear(logged_in_client, cambios, mensaje):
+    respuesta = logged_in_client.post("/base-datos", data=datosRecurso(**cambios), headers=HTMX)
+    assert mensaje in respuesta.text
 
 
-def test_editar_recurso_cambia_su_precio(logged_in_client, session):
-    material = nuevoRecurso(session)
-
-    response = logged_in_client.post(
+def test_editar_no_cambia_codigo_nombre_ni_categoria(logged_in_client, session):
+    material = crearMaterial(session, "Cemento", 6490, code="MAT-0001")
+    logged_in_client.post(
         f"/base-datos/{material.id}",
-        data=datosRecurso(code="MAT-001", category="Mano de obra", unit_cost="6000", real_unit_cost="6100"),
-        follow_redirects=False,
+        data={"code": "X-1", "name": "Otro nombre", "category": "PROVEEDORES",
+              "unit": "bolsa", "unit_cost": "7000", "description": "Nuevo proveedor"},
+        headers=HTMX,
+    )
+    session.refresh(material)
+    assert (material.code, material.name, material.category) == ("MAT-0001", "Cemento", CategoriaRecurso.MATERIALES)
+    assert (material.unit, material.unit_cost, material.description) == ("bolsa", 7000, "Nuevo proveedor")
+
+
+def test_formulario_de_edicion_bloquea_codigo_nombre_y_categoria(logged_in_client, session):
+    material = crearMaterial(session, "Cemento")
+    html = logged_in_client.get(f"/base-datos/{material.id}/editar", headers=HTMX).text
+    for campo in ('name="name"', 'name="code"', 'name="category"'):
+        assert campo not in html
+    assert 'name="unit_cost"' in html
+
+
+def test_cambiar_costo_recalcula_solo_presupuestos_en_elaboracion(logged_in_client, session, user):
+    cemento = crearMaterial(session, "Cemento", 1000)
+    apu = crearApu(session, receta=[(cemento, 2)])                   # $ 2.000 por m2
+    borrador = crearPresupuesto(session, id_usuario=user.id, code="PRE-B")
+    aprobado = crearPresupuesto(session, id_usuario=user.id, code="PRE-A", client_name="Otro")
+    agregarItem(session, borrador, apu, 10)
+    agregarItem(session, aprobado, apu, 10)
+    aprobado.status = StatusPresupuestos.APPROVED                    # precios congelados
+    session.add(aprobado)
+    session.commit()
+
+    respuesta = logged_in_client.post(
+        f"/base-datos/{cemento.id}", data={"unit": "saco", "unit_cost": "1500"}, headers=HTMX,
     )
 
-    assert response.status_code == 303
-    session.refresh(material)
-    assert material.category == CategoriaRecurso.MANO_DE_OBRA
-    assert (material.unit_cost, material.real_unit_cost) == (6000, 6100)
-    assert material.updated_at is not None
+    [[_, mensaje]] = json.loads(respuesta.headers["HX-Trigger"])["notificar"]["mensajes"]
+    assert "Se recalcularon 1 presupuesto(s) en elaboración." in mensaje
+    session.refresh(borrador)
+    session.refresh(aprobado)
+    assert borrador.total_cotizado == 30_000     # 10 x 2 x 1.500
+    assert aprobado.total_cotizado == 20_000     # congelado
 
 
-def test_desactivar_en_lugar_de_eliminar(logged_in_client, session):
-    material = nuevoRecurso(session)
-
-    logged_in_client.post(f"/base-datos/{material.id}/estado", data={})
+def test_desactivar_y_reactivar(logged_in_client, session):
+    material = crearMaterial(session, "Cemento")
+    logged_in_client.post(f"/base-datos/{material.id}/estado", headers=HTMX)
     session.refresh(material)
     assert material.is_active is False
-
-    logged_in_client.post(f"/base-datos/{material.id}/estado", data={})
+    logged_in_client.post(f"/base-datos/{material.id}/estado", headers=HTMX)
     session.refresh(material)
     assert material.is_active is True
 
 
-def test_filtra_por_categoria(logged_in_client, session):
-    nuevoRecurso(session, "MAT-001", name="Cemento")
-    nuevoRecurso(session, "MO-001", name="Jornal", unit="HH", category=CategoriaRecurso.MANO_DE_OBRA)
+def test_filtros_por_categoria_y_texto(logged_in_client, session):
+    crearMaterial(session, "Cemento", category=CategoriaRecurso.MATERIALES)
+    crearMaterial(session, "Jornal", category=CategoriaRecurso.RECURSO_HUMANO)
 
-    html = logged_in_client.get("/base-datos?categoria=Mano de obra", headers=HTMX).text
-
-    assert "Jornal" in html and "Cemento" not in html
-
-
-def test_listado_indica_en_cuantos_apu_se_usa(logged_in_client, session, crear_apu):
-    crear_apu("APU-1", 1000)                            # crea REC-APU-1 y lo usa en 1 APU
-
-    html = logged_in_client.get("/base-datos").text
-
-    assert "REC-APU-1" in html and "1 APU" in html
+    solo_rh = logged_in_client.get("/base-datos?categoria=RECURSO_HUMANO", headers=HTMX).text
+    assert "Jornal" in solo_rh and "Cemento" not in solo_rh
+    por_texto = logged_in_client.get("/base-datos?q=cem", headers=HTMX).text
+    assert "Cemento" in por_texto and "Jornal" not in por_texto
 
 
-# Permisos
-# ==========================================
-
-@pytest.mark.parametrize("rol", [UserRole.BUDGETS, UserRole.VIEWER])
-def test_roles_sin_permiso_reciben_403(logged_in_client, session, user, rol):
-    user.role = rol
-    session.add(user)
-    session.commit()
-
-    assert logged_in_client.get("/base-datos").status_code == 403
-    assert logged_in_client.post("/base-datos", data=datosRecurso()).status_code == 403
+@pytest.mark.parametrize("rol", [UserRole.VIEWER, UserRole.BUDGETS])
+def test_roles_sin_acceso_reciben_403(client, session, rol):
+    loginComo(client, session, rol)
+    assert client.get("/base-datos").status_code == 403
+    assert client.post("/base-datos", data=datosRecurso()).status_code == 403
+    assert session.exec(select(Material)).first() is None
 
 
-def test_materials_ve_la_pestana_en_el_menu(logged_in_client, session, user):
-    user.role = UserRole.MATERIALS
-    session.add(user)
-    session.commit()
-
-    html = logged_in_client.get("/dashboard").text
-    assert 'href="/base-datos"' in html
-
+@pytest.mark.parametrize("rol", [UserRole.MATERIALS, UserRole.BOTH, UserRole.ADMIN])
+def test_roles_de_materiales_entran(client, session, rol):
+    loginComo(client, session, rol)
+    html = client.get("/base-datos").text
+    assert "Base de Datos" in html and 'href="/base-datos"' in html

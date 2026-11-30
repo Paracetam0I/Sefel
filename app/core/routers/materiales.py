@@ -1,10 +1,31 @@
-"""Pestaña "Base de datos": recursos (materiales, mano de obra, equipos y
-herramientas) con su precio unitario. Los APU se arman con estos recursos.
-
-Las categorías son FIJAS (app.models.material.CategoriaRecurso). Un recurso no
-se elimina: se desactiva, y un recurso inactivo no se puede agregar a un APU.
 """
-from datetime import datetime, timedelta, timezone
+materiales.py — Base de Datos de recursos: listar, crear, editar, activar/desactivar.
+
+EN SIMPLE
+    Es la pestaña "Base de Datos" (la hoja BASE DE DATOS del Excel): todos los
+    insumos con su unidad y costo, separados por categoría fija (Materiales,
+    Recurso humano, Maquinaria y equipo, Proveedores). Desde aquí se mantienen
+    los precios; los APU (recetas) los usan.
+
+    - Al crear un recurso, el código se asigna solo (MAT-0001, RH-0001...).
+    - No se puede repetir un nombre dentro de la misma categoría.
+    - Al editar, código, nombre y categoría quedan bloqueados: solo cambian
+      unidad, costo y descripción.
+    - Si cambia el costo, se recalculan los presupuestos EN ELABORACIÓN que
+      usan APU con ese recurso (los aprobados no cambian: precios congelados).
+    - No se borra: se desactiva.
+
+TÉCNICO
+    Rutas (todas exigen ROLES_BASE_DATOS, puesto en el router):
+      GET  /base-datos                   lista (página o solo la tabla si es HTMX)
+      GET  /base-datos/nuevo             formulario de creación
+      POST /base-datos                   crear
+      GET  /base-datos/{id}/editar       formulario de edición
+      POST /base-datos/{id}              guardar edición
+      POST /base-datos/{id}/estado       activar/desactivar
+    Mismo patrón HTMX/normal que apu.py (modal, HX-Retarget, cerrar-modal-*).
+"""
+from datetime import datetime, timezone
 from math import ceil
 from urllib.parse import urlencode
 
@@ -12,39 +33,39 @@ from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import RedirectResponse
 from pydantic import ValidationError
 from sqlalchemy import func
-from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, select
 
+from app.core.calculos import apusQueUsanMateriales, recalcularBorradoresConApus
+from app.core.codigos import conGuardadoReintentando, siguienteCodigoMaterial
 from app.core.db import getSession
 from app.core.dependencies import CurrentUser, requireRoles
 from app.core.flash import flash
-from app.core.permisos import ROLES_MATERIALES
+from app.core.permisos import ROLES_BASE_DATOS
 from app.core.validaciones import mensajeDe
-from app.models.detalle_apu import DetalleApu
+from app.models.detalle_apu import DetalleAPU
 from app.models.material import (
-    CATEGORIAS_RECURSO,
-    LARGO_CODIGO,
-    LARGO_DESCRIPCION,
-    LARGO_NOMBRE,
-    LARGO_UNIDAD,
+    ETIQUETAS_CATEGORIA,
+    CategoriaRecurso,
     Material,
+    MaterialEdicionValidacion,
     MaterialValidacion,
 )
 from app.templates import templates
 
-
-# Solo MATERIALS, BOTH y ADMIN: el resto recibe 403
 router = APIRouter(
     tags=["base-datos"],
-    dependencies=[Depends(requireRoles(*ROLES_MATERIALES))],
+    dependencies=[Depends(requireRoles(*ROLES_BASE_DATOS))],
 )
 
-MATERIALES_POR_PAGINA = 10
+MATERIALES_POR_PAGINA = 15
 LISTA_URL = "/base-datos"
 CONTENEDOR = "#contenido-base-datos"
-EVENTO_CERRAR_MODAL = "cerrar-modal-material"
+EVENTO_CERRAR = "cerrar-modal-base-datos"
 
-CAMPOS = ("code", "name", "unit", "category", "unit_cost", "real_unit_cost", "description")
+NOMBRES_CAMPOS = {
+    "name": ("El nombre", 150),
+    "unit": ("La unidad", 30),
+}
 
 
 # Utilidades
@@ -55,33 +76,28 @@ def _esHtmx(request: Request) -> bool:
 
 
 def _resumen(todos: list[Material]) -> dict:
-    ahora = datetime.now(timezone.utc)
-    activos = sum(1 for m in todos if m.is_active)
-
-    actualizados = 0
+    """Tarjetas: total, activos y cuántos hay por categoría."""
+    por_categoria = {c.value: 0 for c in CategoriaRecurso}
     for material in todos:
-        fecha = material.updated_at
-        if fecha is not None:
-            if fecha.tzinfo is None:
-                fecha = fecha.replace(tzinfo=timezone.utc)
-            if ahora - fecha <= timedelta(days=30):
-                actualizados += 1
-
+        por_categoria[getattr(material.category, "value", material.category)] += 1
     return {
         "registrados": len(todos),
-        "activos": activos,
-        "inactivos": len(todos) - activos,
-        "actualizados": actualizados,
+        "activos": sum(1 for m in todos if m.is_active),
+        "por_categoria": [
+            {"categoria": clave, "etiqueta": ETIQUETAS_CATEGORIA[clave], "cantidad": cantidad}
+            for clave, cantidad in por_categoria.items()
+        ],
     }
 
 
 def _filtrar(todos: list[Material], q: str, categoria: str, estado: str) -> list[Material]:
+    """Filtra por texto (código o nombre), categoría fija y estado."""
     texto = q.strip().casefold()
     resultado = []
     for material in todos:
         if texto and texto not in f"{material.code} {material.name}".casefold():
             continue
-        if categoria and material.category.value != categoria:
+        if categoria and getattr(material.category, "value", material.category) != categoria:
             continue
         if estado == "activo" and not material.is_active:
             continue
@@ -91,71 +107,46 @@ def _filtrar(todos: list[Material], q: str, categoria: str, estado: str) -> list
     return resultado
 
 
-def _datosFormulario(**valores) -> dict:
-    return {campo: valores.get(campo, "") for campo in CAMPOS}
+def _mensajeError(exc: ValidationError) -> str:
+    """Primer error de pydantic traducido a español."""
+    error = exc.errors()[0]
+    campo, tipo = error["loc"][0], error["type"]
+    if mensajeDe(error):
+        return mensajeDe(error)
+    if campo == "unit_cost":
+        if tipo == "int_parsing":
+            return "El costo unitario debe ser un número entero (CLP)."
+        return "El costo unitario no puede ser negativo."
+    if campo == "category":
+        return "Selecciona una categoría de la lista."
+    if campo in NOMBRES_CAMPOS:
+        nombre, largo = NOMBRES_CAMPOS[campo]
+        if tipo == "string_too_long":
+            return f"{nombre} no puede superar los {largo} caracteres."
+        return f"Revisa el campo {nombre.lower()}."
+    return "Revisa los datos ingresados."
 
 
-def _validar(datos: dict) -> tuple[dict, str | None]:
-    datos_limpios = _datosFormulario(**datos)
-
-    # Si no se indica costo real, parte igual al cotizado
-    if str(datos_limpios["real_unit_cost"]).strip() == "":
-        datos_limpios["real_unit_cost"] = datos_limpios["unit_cost"]
-
-    try:
-        validado = MaterialValidacion.model_validate(datos_limpios)
-    except ValidationError as exc:
-        error = exc.errors()[0]
-        campo = error["loc"][0]
-        tipo = error["type"]
-
-        nombres = {
-            "code": ("El código", LARGO_CODIGO),
-            "name": ("El nombre", LARGO_NOMBRE),
-            "unit": ("La unidad", LARGO_UNIDAD),
-            "description": ("La descripción", LARGO_DESCRIPCION),
-        }
-
-        if mensajeDe(error):
-            mensaje = mensajeDe(error)
-        elif campo == "category":
-            mensaje = "Selecciona una categoría: " + ", ".join(CATEGORIAS_RECURSO) + "."
-        elif campo in ("unit_cost", "real_unit_cost"):
-            nombre = "El precio unitario" if campo == "unit_cost" else "El costo real"
-            if tipo == "int_parsing":
-                mensaje = f"{nombre} debe ser un número entero."
-            else:
-                mensaje = f"{nombre} no puede ser negativo."
-        elif campo in nombres:
-            nombre, longitud = nombres[campo]
-            if tipo == "value_error":
-                concordancia = "obligatoria" if campo == "unit" else "obligatorio"
-                mensaje = f"{nombre} es {concordancia} y no puede estar vacío."
-            elif tipo == "string_too_long":
-                mensaje = f"{nombre} no puede superar los {longitud} caracteres."
-            else:
-                mensaje = f"Revisa el campo {nombre.lower()}."
-        else:
-            mensaje = "Revisa los datos ingresados."
-
-        return datos_limpios, mensaje
-
-    return validado.model_dump(), None
-
-
-def _codigoExistente(session: Session, code: str, excluir_id: int | None = None) -> bool:
-    consulta = select(Material).where(func.lower(Material.code) == code.casefold())
+def nombreRepetido(
+    session: Session, nombre: str, categoria: str, excluir_id: int | None = None
+) -> Material | None:
+    """Recurso con el mismo nombre en la misma categoría (sin distinguir mayúsculas)."""
+    categoria = CategoriaRecurso(getattr(categoria, "value", categoria))
+    consulta = select(Material).where(
+        Material.category == categoria,
+        func.lower(Material.name) == nombre.lower(),
+    )
     if excluir_id is not None:
         consulta = consulta.where(Material.id != excluir_id)
-    return session.exec(consulta).first() is not None
-
-
-def _usosPorMaterial(session: Session) -> dict[int, int]:
-    """En cuántos APU se usa cada recurso."""
-    return dict(session.exec(
-        select(DetalleApu.id_material, func.count(DetalleApu.id))
-        .group_by(DetalleApu.id_material)
-    ).all())
+    encontrado = session.exec(consulta).first()
+    if encontrado is not None:
+        return encontrado
+    # lower() de SQLite solo convierte ASCII: se compara también en Python
+    # para que "Ñandú" y "ñandú" cuenten como el mismo nombre.
+    for material in session.exec(select(Material).where(Material.category == categoria)).all():
+        if material.id != excluir_id and material.name.casefold() == nombre.casefold():
+            return material
+    return None
 
 
 def _renderFormulario(
@@ -166,28 +157,25 @@ def _renderFormulario(
     error: str | None = None,
     status_code: int = 200,
 ):
-    es_htmx = _esHtmx(request)
+    """Formulario (fragmento del modal o página completa).
+
+    `material` es None (crear), un Material (editar) o un dict con lo escrito.
+    """
     return templates.TemplateResponse(
         request=request,
-        name="partials/base_datos/formulario.html" if es_htmx else "base_datos/formulario.html",
+        name=(
+            "partials/base_datos/formulario.html" if _esHtmx(request)
+            else "base_datos/formulario.html"
+        ),
         status_code=status_code,
         context={
             "usuario": usuario,
             "material": material,
             "modo": modo,
             "error": error,
-            "categorias_recurso": CATEGORIAS_RECURSO,
+            "categorias": ETIQUETAS_CATEGORIA,
         },
     )
-
-
-def _paginaDe(registros: list, registro_id: int | None, por_pagina: int) -> int | None:
-    if registro_id is None:
-        return None
-    for posicion, registro in enumerate(registros):
-        if registro.id == registro_id:
-            return posicion // por_pagina + 1
-    return None
 
 
 def _renderLista(
@@ -199,34 +187,43 @@ def _renderLista(
     categoria: str = "",
     estado: str = "",
     pagina: int = 1,
-    parcial: bool = False,
     resaltar_id: int | None = None,
 ):
+    """Listado completo o solo la tabla (HTMX). Orden: categoría y código."""
     todos = session.exec(
-        select(Material).order_by(Material.created_at.desc(), Material.id.desc())
+        select(Material).order_by(Material.category, Material.code)
     ).all()
     filtrados = _filtrar(todos, q, categoria, estado)
 
     total = len(filtrados)
     paginas = max(1, ceil(total / MATERIALES_POR_PAGINA))
-    pagina = _paginaDe(filtrados, resaltar_id, MATERIALES_POR_PAGINA) or pagina
+    if resaltar_id is not None:
+        posicion = next((i for i, m in enumerate(filtrados) if m.id == resaltar_id), None)
+        if posicion is not None:
+            pagina = posicion // MATERIALES_POR_PAGINA + 1
     pagina = min(max(pagina, 1), paginas)
-
     inicio = (pagina - 1) * MATERIALES_POR_PAGINA
     visibles = filtrados[inicio:inicio + MATERIALES_POR_PAGINA]
 
     filtros = {k: v for k, v in {"q": q, "categoria": categoria, "estado": estado}.items() if v}
     base_url = LISTA_URL + "?" + (urlencode(filtros) + "&" if filtros else "")
 
+    # Cuántas recetas usan cada recurso visible (para avisar al desactivar)
+    usos = dict(session.exec(
+        select(DetalleAPU.id_material, func.count())
+        .where(DetalleAPU.id_material.in_([m.id for m in visibles] or [0]))
+        .group_by(DetalleAPU.id_material)
+    ).all())
+
     return templates.TemplateResponse(
         request=request,
-        name="partials/base_datos/tabla.html" if parcial else "base_datos.html",
+        name="partials/base_datos/tabla.html" if _esHtmx(request) else "base_datos.html",
         context={
             "usuario": usuario,
             "materiales": visibles,
-            "usos": _usosPorMaterial(session),
+            "usos": usos,
             "resumen": _resumen(todos),
-            "categorias_recurso": CATEGORIAS_RECURSO,
+            "categorias": ETIQUETAS_CATEGORIA,
             "q": q,
             "categoria": categoria,
             "estado": estado,
@@ -241,16 +238,14 @@ def _renderLista(
     )
 
 
-def _respuestaGuardado(request: Request, usuario, session: Session, material: Material):
-    """Tras crear/editar: HTMX recibe el listado (y cierra el modal); el navegador, un redirect."""
+def _respuestaGuardado(request, usuario, session, material_id: int):
+    """Tras crear/editar: tabla actualizada (HTMX) o redirección (normal)."""
     if _esHtmx(request):
-        respuesta = _renderLista(
-            request, usuario, session, parcial=True, resaltar_id=material.id,
-        )
+        respuesta = _renderLista(request, usuario, session, resaltar_id=material_id)
         respuesta.headers["HX-Retarget"] = CONTENEDOR
         respuesta.headers["HX-Reswap"] = "innerHTML"
-        # Cerrar el modal DESPUÉS del swap (ver la nota en routers/apu.py)
-        respuesta.headers["HX-Trigger-After-Settle"] = EVENTO_CERRAR_MODAL
+        # Cerrar el modal DESPUÉS del swap (si no, HTMX descarta el reemplazo)
+        respuesta.headers["HX-Trigger-After-Settle"] = EVENTO_CERRAR
         return respuesta
     return RedirectResponse(LISTA_URL, status_code=303)
 
@@ -268,10 +263,9 @@ def listar(
     estado: str = "",
     pagina: int = 1,
 ):
+    """GET /base-datos. Al filtrar o paginar, HTMX pide solo la tabla."""
     return _renderLista(
-        request, usuario, session,
-        q=q, categoria=categoria, estado=estado, pagina=pagina,
-        parcial=_esHtmx(request),
+        request, usuario, session, q=q, categoria=categoria, estado=estado, pagina=pagina,
     )
 
 
@@ -279,51 +273,61 @@ def listar(
 # ==========================================
 
 @router.get("/base-datos/nuevo")
-def mostrarFormulario(request: Request, usuario: CurrentUser):
-    return _renderFormulario(request, usuario, None, "crear")
+def mostrarFormulario(request: Request, usuario: CurrentUser, categoria: str = ""):
+    """Formulario vacío (la categoría puede venir preseleccionada desde el filtro)."""
+    datos = {"category": categoria} if categoria in ETIQUETAS_CATEGORIA else None
+    return _renderFormulario(request, usuario, datos, "crear")
 
 
 @router.post("/base-datos")
 def crear(
     request: Request,
     usuario: CurrentUser,
-    code: str = Form(...),
-    name: str = Form(...),
-    unit: str = Form(...),
+    name: str = Form(""),
     category: str = Form(""),
-    unit_cost: str = Form(...),
-    real_unit_cost: str = Form(""),
+    unit: str = Form(""),
+    unit_cost: str = Form(""),
     description: str = Form(""),
     session: Session = Depends(getSession),
 ):
-    codigo_status = 200 if _esHtmx(request) else 400
-    datos, error = _validar(_datosFormulario(
-        code=code, name=name, unit=unit, category=category,
-        unit_cost=unit_cost, real_unit_cost=real_unit_cost, description=description,
-    ))
+    """POST /base-datos: valida, revisa nombre repetido en la categoría y guarda con código correlativo."""
+    escrito = {
+        "name": name, "category": category, "unit": unit,
+        "unit_cost": unit_cost, "description": description,
+    }
+    estado_error = 200 if _esHtmx(request) else 400
 
-    if error is None and _codigoExistente(session, datos["code"]):
-        error = "Ya existe un recurso con ese código."
-
-    if error:
-        return _renderFormulario(request, usuario, datos, "crear", error, codigo_status)
-
-    nuevo = Material(**datos)
-    session.add(nuevo)
     try:
-        session.commit()
-    except IntegrityError:
-        session.rollback()
+        datos = MaterialValidacion.model_validate(escrito).model_dump()
+    except ValidationError as exc:
+        return _renderFormulario(request, usuario, escrito, "crear", _mensajeError(exc), estado_error)
+
+    categoria = datos["category"].value
+    repetido = nombreRepetido(session, datos["name"], categoria)
+    if repetido is not None:
         return _renderFormulario(
-            request, usuario, datos, "crear",
-            "No se pudo guardar. Comprueba que el código no esté repetido.", codigo_status,
+            request, usuario, escrito, "crear",
+            f"Ya existe el recurso «{repetido.name}» ({repetido.code}) en "
+            f"{ETIQUETAS_CATEGORIA[categoria]}. No se puede duplicar.",
+            estado_error,
         )
 
-    flash(request, "Recurso creado correctamente.", "success")
-    return _respuestaGuardado(request, usuario, session, nuevo)
+    nuevo = Material(**datos, code="")
+    guardado = conGuardadoReintentando(
+        session, nuevo, lambda: siguienteCodigoMaterial(session, categoria),
+    )
+    if not guardado:
+        return _renderFormulario(
+            request, usuario, escrito, "crear",
+            "No se pudo guardar. Comprueba que el nombre no esté repetido en la categoría.",
+            estado_error,
+        )
+
+    flash(request, f"Recurso {nuevo.code} creado correctamente.", "success")
+    return _respuestaGuardado(request, usuario, session, nuevo.id)
 
 
-# Editar
+# Editar (solo unidad, costo y descripción)
 # ==========================================
 
 @router.get("/base-datos/{material_id}/editar")
@@ -345,55 +349,56 @@ def actualizar(
     material_id: int,
     request: Request,
     usuario: CurrentUser,
-    code: str = Form(...),
-    name: str = Form(...),
-    unit: str = Form(...),
-    category: str = Form(""),
-    unit_cost: str = Form(...),
-    real_unit_cost: str = Form(""),
+    unit: str = Form(""),
+    unit_cost: str = Form(""),
     description: str = Form(""),
     session: Session = Depends(getSession),
 ):
-    codigo_status = 200 if _esHtmx(request) else 400
+    """POST /base-datos/{id}: código, nombre y categoría se ignoran aunque se envíen.
+
+    Si cambia el costo, se recalculan los presupuestos en elaboración afectados.
+    """
     material = session.get(Material, material_id)
     if material is None:
         flash(request, "El recurso solicitado ya no existe.", "error")
         return RedirectResponse(LISTA_URL, status_code=303)
 
-    datos, error = _validar(_datosFormulario(
-        code=code, name=name, unit=unit, category=category,
-        unit_cost=unit_cost, real_unit_cost=real_unit_cost, description=description,
-    ))
-    datos["id"] = material_id
+    escrito = {"unit": unit, "unit_cost": unit_cost, "description": description}
+    try:
+        datos = MaterialEdicionValidacion.model_validate(escrito).model_dump()
+    except ValidationError as exc:
+        # Se muestran los datos bloqueados del recurso + lo escrito
+        vista = {
+            "id": material.id, "code": material.code, "name": material.name,
+            "category": getattr(material.category, "value", material.category),
+            **escrito,
+        }
+        return _renderFormulario(
+            request, usuario, vista, "editar", _mensajeError(exc),
+            200 if _esHtmx(request) else 400,
+        )
 
-    if error is None and _codigoExistente(session, datos["code"], excluir_id=material_id):
-        error = "Ya existe otro recurso con ese código."
-
-    if error:
-        return _renderFormulario(request, usuario, datos, "editar", error, codigo_status)
-
+    cambio_costo = datos["unit_cost"] != material.unit_cost
     for campo, valor in datos.items():
-        if campo != "id":
-            setattr(material, campo, valor)
+        setattr(material, campo, valor)
     material.updated_at = datetime.now(timezone.utc)
     session.add(material)
 
-    try:
-        session.commit()
-    except IntegrityError:
-        session.rollback()
-        return _renderFormulario(
-            request, usuario, datos, "editar",
-            "No se pudieron guardar los cambios. Comprueba el código.", codigo_status,
+    recalculados = 0
+    if cambio_costo:
+        recalculados = recalcularBorradoresConApus(
+            session, apusQueUsanMateriales(session, [material.id]),
         )
+    session.commit()
 
-    # Los APU calculan su costo en vivo: el cambio de precio se refleja solo.
-    # Los presupuestos guardan una copia y no cambian.
-    flash(request, "Recurso actualizado correctamente.", "success")
-    return _respuestaGuardado(request, usuario, session, material)
+    mensaje = f"Recurso {material.code} actualizado correctamente."
+    if recalculados:
+        mensaje += f" Se recalcularon {recalculados} presupuesto(s) en elaboración."
+    flash(request, mensaje, "success")
+    return _respuestaGuardado(request, usuario, session, material.id)
 
 
-# Activar / desactivar (no se elimina: RN-07)
+# Activar / desactivar
 # ==========================================
 
 @router.post("/base-datos/{material_id}/estado")
@@ -407,8 +412,9 @@ def cambiarEstado(
     pagina: int = Form(1),
     session: Session = Depends(getSession),
 ):
+    """Invierte activo <-> inactivo. Un recurso inactivo no se puede agregar a
+    recetas nuevas; las recetas que ya lo tienen lo conservan."""
     material = session.get(Material, material_id)
-
     if material is None:
         flash(request, "El recurso solicitado no existe.", "error")
     else:
@@ -416,22 +422,24 @@ def cambiarEstado(
         material.updated_at = datetime.now(timezone.utc)
         session.add(material)
         session.commit()
-        estado_actual = "activo" if material.is_active else "inactivo"
-        flash(request, f"El recurso '{material.code}' ahora está {estado_actual}.", "success")
+        flash(
+            request,
+            f"El recurso '{material.code}' ahora está "
+            f"{'activo' if material.is_active else 'inactivo'}.",
+            "success",
+        )
 
     if _esHtmx(request):
         respuesta = _renderLista(
-            request, usuario, session,
-            q=q, categoria=categoria, estado=estado, pagina=pagina, parcial=True,
+            request, usuario, session, q=q, categoria=categoria, estado=estado, pagina=pagina,
         )
         respuesta.headers["HX-Retarget"] = CONTENEDOR
         respuesta.headers["HX-Reswap"] = "innerHTML"
         return respuesta
 
     parametros = urlencode({
-        clave: valor
-        for clave, valor in {"q": q, "categoria": categoria, "estado": estado, "pagina": pagina}.items()
-        if valor not in ("", None)
+        k: v for k, v in {"q": q, "categoria": categoria, "estado": estado, "pagina": pagina}.items()
+        if v not in ("", None)
     })
     destino = f"{LISTA_URL}?{parametros}" if parametros else LISTA_URL
     return RedirectResponse(f"{destino}#material-{material_id}", status_code=303)

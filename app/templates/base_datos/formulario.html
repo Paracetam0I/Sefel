@@ -1,3 +1,6 @@
+{#
+    base_datos/formulario.html — Formulario de recurso como página completa (sin JavaScript).
+-#}
 {% extends "base.html" %}
 
 {% block title %}{{ "Editar recurso" if modo == "editar" else "Nuevo recurso" }}{% endblock title %}
@@ -7,9 +10,7 @@
     <h1 class="text-3xl font-bold tracking-tight text-sefel-black">
         {{ "Editar recurso" if modo == "editar" else "Nuevo recurso" }}
     </h1>
-    <p class="mt-1.5 text-[15px] text-neutral-500">
-        Completa los datos del recurso de la base de datos.
-    </p>
+    <p class="mt-1.5 text-[15px] text-neutral-500">Base de Datos de recursos.</p>
 </div>
 
 <section class="card max-w-3xl p-6">

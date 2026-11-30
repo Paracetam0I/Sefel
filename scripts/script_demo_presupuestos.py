@@ -1,3 +1,10 @@
+"""
+Script de demostración: crea un presupuesto de ejemplo (PRES-2026-001).
+
+EN SIMPLE: ejemplo mínimo de cómo crear y guardar un Presupuesto con SQLModel
+(abrir sesión -> crear objeto -> add -> commit).
+Uso: python -m scripts.script_demo_presupuestos
+"""
 # script_demo.py
 from datetime import datetime, timezone, timedelta
 
@@ -28,8 +35,6 @@ def crear_presupuesto() -> int | None:
             end_date=ahora + timedelta(days=30),       
             description="Presupuesto de prueba para obra de infraestructura",
             created_at=ahora,                          
-            costo_directo=8_000_000,                   
-            costo_indirecto=2_000_000,                 
             ruta_reporte="/reports/pres-2026-001.pdf", 
         )
         session.add(nuevo)
@@ -55,8 +60,8 @@ def leer_presupuesto(id_presupuesto: int) -> None:
         print(f"   status       : {p.status}")
         print(f"   estimate     : {p.estimate_income:,}")
         print(f"   createdAt    : {p.created_at}")
-        print(f"   costoDirecto : {p.costo_directo}")
-        print(f"   costoIndirecto: {p.costo_indirecto}")
+        print(f"   costoDirecto : {p.total_cotizado} (suma de los APU)")
+        print(f"   costoIndirecto: {p.costo_indirecto} (gastos generales)")
 
 
         if p.usuario is not None:

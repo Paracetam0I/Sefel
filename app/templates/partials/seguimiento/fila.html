@@ -1,0 +1,37 @@
+{#
+    partials/seguimiento/fila.html — Una fila del seguimiento (un APU del presupuesto).
+    `linea` = {detalle, apu, valor_apu, valor_real, saldo, avance}.
+    Con HTMX, guardar el valor real responde esta fila (outerHTML) y, si `totales_oob`,
+    también las tarjetas de totales.
+-#}
+{% from "partials/ui.html" import saldo %}
+{% set d = linea.detalle %}
+<tr id="item-{{ d.id }}" class="hover:bg-gray-50/70">
+    <td class="td">
+        <span class="font-semibold text-sefel-black">{{ linea.apu.code }}</span>
+        <span class="block text-sm text-neutral-500">{{ linea.apu.name }}</span>
+        {% if d.descripcion %}<span class="block text-xs text-neutral-500">{{ d.descripcion }}</span>{% endif %}
+    </td>
+    <td class="td text-neutral-500">{{ d.unit }}</td>
+    <td class="td whitespace-nowrap text-right text-neutral-700">{{ d.cantidad | cantidad }}</td>
+    <td class="td whitespace-nowrap text-right font-semibold text-sefel-black">{{ linea.valor_apu | clp }}</td>
+    <td class="td text-right">
+        {% if puede(usuario, "seguimiento_edicion") %}
+        <form method="post" action="/seguimiento/{{ presupuesto.id_presupuesto }}/items/{{ d.id }}"
+              hx-post="/seguimiento/{{ presupuesto.id_presupuesto }}/items/{{ d.id }}"
+              hx-target="#item-{{ d.id }}" hx-swap="outerHTML"
+              class="flex items-center justify-end gap-2">
+            <input name="valor_real" type="number" min="0" step="1" value="{{ linea.valor_real }}"
+                   class="field w-36 text-right" aria-label="Valor real de {{ linea.apu.code }}">
+            <button type="submit" class="btn btn-outline">Guardar</button>
+        </form>
+        {% else %}
+        {{ linea.valor_real | clp }}
+        {% endif %}
+    </td>
+    <td class="td whitespace-nowrap text-right">{{ saldo(linea.saldo) }}</td>
+    <td class="td whitespace-nowrap text-right text-neutral-500">
+        {% if linea.avance is not none %}{{ "%.1f" | format(linea.avance) | replace(".", ",") }} %{% else %}—{% endif %}
+    </td>
+</tr>
+{% if totales_oob %}{% include "partials/seguimiento/totales.html" %}{% endif %}

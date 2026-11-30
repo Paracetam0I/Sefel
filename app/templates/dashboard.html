@@ -1,10 +1,16 @@
+{#
+    dashboard.html — Tablero de resumen (GET /dashboard, routers/dashboard.py).
+    EN SIMPLE: tarjetas con números y listas de "últimos". Cada bloque solo se
+      dibuja si el router lo envió (presupuestos/apus/usuarios no son None),
+      es decir, si el rol tiene acceso a ese módulo.
+-#}
 {% extends "base.html" %}
 {% from "partials/ui.html" import stat_card %}
 
 {% block title %}Dashboard{% endblock title %}
 
 {% block content %}
-{% set etiquetas = {"DRAFT": "Borrador", "ACTIVE": "Activo", "CLOSE": "Cerrado"} %}
+{% set etiquetas = ETIQUETAS_ESTADO %}
 {% set acciones = {
     "BLOQUEO": "Bloqueo por intentos",
     "BLOQUEO_TEMPORAL": "Bloqueo temporal",
@@ -19,15 +25,12 @@
 <section class="mt-8 grid gap-5 sm:grid-cols-2 xl:grid-cols-4" aria-label="Resumen">
     {% if presupuestos %}
         {{ stat_card("Presupuestos", presupuestos.total,
-                     presupuestos.borradores ~ " en borrador · " ~ presupuestos.cerrados ~ " cerrados") }}
-        {{ stat_card("Presupuestos activos", presupuestos.activos,
+                     presupuestos.borradores ~ " en elaboración · " ~ presupuestos.terminados ~ " terminados") }}
+        {{ stat_card("Aprobados y en ejecución", presupuestos.activos,
                      "Total con IVA: " ~ (presupuestos.monto_activos | clp)) }}
     {% endif %}
-    {% if materiales %}
-        {{ stat_card("Base de datos", materiales.total, materiales.activos ~ " recursos activos") }}
-    {% endif %}
     {% if apus %}
-        {{ stat_card("APU", apus.total, apus.activos ~ " activos en el catálogo") }}
+        {{ stat_card("APU (recetas)", apus.total, apus.activos ~ " activos · " ~ apus.recursos ~ " recursos en la Base de Datos") }}
         {{ stat_card("APU actualizados", apus.actualizados, "En los últimos 30 días") }}
     {% endif %}
     {% if usuarios %}
@@ -37,7 +40,7 @@
     {% endif %}
 </section>
 
-{% if not (presupuestos or apus or usuarios or materiales) %}
+{% if not (presupuestos or apus or usuarios) %}
 <p class="card mt-8 p-6 text-neutral-500">Tu rol no tiene módulos con métricas para mostrar.</p>
 {% endif %}
 
@@ -84,17 +87,17 @@
                 <tr>
                     <th class="th">Código</th>
                     <th class="th">Nombre</th>
-                    <th class="th text-right">CDU cotizado</th>
-                    <th class="th text-right">CDU real</th>
+                    <th class="th">Unidad</th>
+                    <th class="th text-right">Costo (receta)</th>
                 </tr>
             </thead>
             <tbody class="divide-y divide-gray-100">
-                {% for a, costo in apus.recientes %}
+                {% for a in apus.recientes %}
                 <tr class="{{ '' if a.is_active else 'opacity-55' }}">
                     <td class="td whitespace-nowrap text-neutral-500">{{ a.code }}</td>
                     <td class="td font-semibold text-sefel-black">{{ a.name }}</td>
-                    <td class="td whitespace-nowrap text-right">{{ costo.unit_cost | clp }}</td>
-                    <td class="td whitespace-nowrap text-right">{{ costo.real_unit_cost | clp }}</td>
+                    <td class="td text-neutral-500">{{ a.unit }}</td>
+                    <td class="td whitespace-nowrap text-right">{{ apus.costos.get(a.id, 0) | clp }}</td>
                 </tr>
                 {% else %}
                 <tr><td colspan="4" class="td py-6 text-center text-neutral-500">Aún no hay APU.</td></tr>

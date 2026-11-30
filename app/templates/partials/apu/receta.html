@@ -1,162 +1,124 @@
 {#
-    Receta del APU: resumen del costo, formulario para agregar recursos y
-    detalle por categoría. Todas las acciones devuelven este mismo fragmento
-    (hx-target="#receta-apu").
-#}
-{% from "partials/ui.html" import icono, stat_card %}
+    partials/apu/receta.html — Costo total, desglose por categoría y líneas de la receta.
+    Lo devuelven GET /apu/{id} (dentro de la página) y, con HTMX, agregar/cambiar/quitar
+    recursos (routers/detalle_apu.py) para reemplazar #receta-apu.
+    `receta` = recetaApu(): lineas [{detalle, material, costo}], total, por_categoria.
+    `uso` = {"borradores": n, "congelados": n} presupuestos que usan este APU.
+-#}
+{% from "partials/ui.html" import icono %}
+{% set datos_js = [] %}
+{% for l in receta.lineas %}
+    {% set _ = datos_js.append({"id": l.detalle.id, "cantidad": l.detalle.cantidad | cantidad_input, "precio": l.material.unit_cost}) %}
+{% endfor %}
 
-<section class="mt-8 grid grid-cols-2 gap-5 lg:grid-cols-4" aria-label="Costo del APU">
-    {{ stat_card("CDU cotizado", costos.unit_cost | clp, "Por " ~ apu.unit ~ ", suma de los costos parciales") }}
-    {{ stat_card("CDU real", costos.real_unit_cost | clp, "Con el costo real de cada recurso") }}
-    {{ stat_card("Recursos", costos.recursos | length, "En la receta") }}
-    {{ stat_card("Actualizado", (apu.updated_at or apu.created_at) | fecha, "Último cambio en el APU o su receta") }}
-</section>
-
-{# Agregar recurso #}
-<section class="card mt-8 p-6">
-    <h2 class="mb-4 text-lg font-bold text-sefel-black">Agregar recurso</h2>
+<div x-data='recetaEnVivo({{ datos_js | tojson }})' class="space-y-6">
 
     {% if error %}
-    <div class="mb-5 rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-700" role="alert">
-        {{ error }}
-    </div>
+    <div class="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-700" role="alert">{{ error }}</div>
     {% endif %}
 
-    <form
-        method="post"
-        action="/apu/{{ apu.id }}/recursos"
-        hx-post="/apu/{{ apu.id }}/recursos"
-        hx-target="#receta-apu"
-        hx-swap="innerHTML"
-        class="space-y-4"
-    >
-        {# Buscador: solo recursos activos que aún no están en la receta #}
-        <div>
-            <label for="buscar-recurso" class="label">Recurso de la base de datos</label>
-            <input
-                id="buscar-recurso"
-                type="search"
-                name="q"
-                placeholder="Buscar por código o nombre…"
-                autocomplete="off"
-                class="field w-full"
-                x-data
-                @keydown.enter.prevent
-                hx-get="/apu/{{ apu.id }}/recursos/buscar"
-                hx-trigger="input changed delay:300ms, search, focus once"
-                hx-target="#resultados-recursos"
-                hx-swap="innerHTML"
-            >
-            <div id="resultados-recursos" class="mt-2"></div>
+    <div class="grid grid-cols-1 gap-5 lg:grid-cols-3">
+        <div class="card p-5">
+            <p class="text-sm text-neutral-600">Costo unitario del APU</p>
+            <p class="mt-3 text-3xl font-extrabold tracking-tight text-sefel-black" x-text="formatoClp(total)">{{ receta.total | clp }}</p>
+            <p class="mt-2 text-sm text-neutral-500">por {{ apu.unit }} · {{ receta.lineas | length }} recurso(s)</p>
         </div>
-
-        {# Aquí cae el recurso elegido: cantidad, unidad y botón Agregar #}
-        <div id="recurso-seleccionado">
-            {% if seleccionado %}{% include "partials/apu/recurso_seleccionado.html" %}{% endif %}
-        </div>
-    </form>
-</section>
-
-{# Detalle por categoría #}
-<section class="card mt-8 overflow-hidden">
-    <div class="flex flex-wrap items-center justify-between gap-4 p-5">
-        <h2 class="text-lg font-bold text-sefel-black">Recursos del APU</h2>
-        <div class="flex gap-6 text-sm">
-            <span>CDU cotizado: <strong>{{ costos.unit_cost | clp }}</strong></span>
-            <span>CDU real: <strong>{{ costos.real_unit_cost | clp }}</strong></span>
+        <div class="card p-5 lg:col-span-2">
+            <p class="text-sm text-neutral-600">Composición del costo</p>
+            {% if receta.por_categoria %}
+            <ul class="mt-3 space-y-2 text-sm">
+                {% for c in receta.por_categoria %}
+                <li class="flex items-center justify-between gap-4">
+                    <span class="text-neutral-700">{{ c.etiqueta }}</span>
+                    <span class="font-semibold text-sefel-black">{{ c.monto | clp }}
+                        <span class="font-normal text-neutral-500">({{ "%.1f" | format(c.porcentaje) | replace(".", ",") }} %)</span>
+                    </span>
+                </li>
+                {% endfor %}
+            </ul>
+            {% else %}
+            <p class="mt-3 text-sm text-neutral-500">Sin recursos todavía.</p>
+            {% endif %}
+            {% if uso.borradores or uso.congelados %}
+            <p class="mt-4 border-t border-gray-100 pt-3 text-xs text-neutral-500">
+                Se usa en {{ uso.borradores }} presupuesto(s) en elaboración (se recalculan con cada cambio)
+                y {{ uso.congelados }} aprobado(s) o en curso (mantienen su precio congelado).
+            </p>
+            {% endif %}
         </div>
     </div>
 
-    <div class="relative overflow-x-auto">
-        <table class="w-full min-w-[64rem] text-left">
-            <thead class="border-y border-gray-100 bg-gray-50">
-                <tr>
-                    <th class="th">Recurso</th>
-                    <th class="th">Unidad</th>
-                    <th class="th text-right">Cantidad</th>
-                    <th class="th text-right">Precio unitario</th>
-                    <th class="th text-right">Costo parcial</th>
-                    <th class="th text-right">Parcial real</th>
-                    <th class="th"><span class="sr-only">Acciones</span></th>
-                </tr>
-            </thead>
-            <tbody class="divide-y divide-gray-100">
-                {% for grupo in costos.categorias %}
-                <tr class="bg-gray-50">
-                    <td colspan="4" class="td">
-                        <span class="font-bold text-sefel-black">{{ grupo.categoria }}</span>
-                        <span class="ml-2 text-sm text-neutral-500">
-                            ({{ grupo.cantidad_recursos }} recurso{{ '' if grupo.cantidad_recursos == 1 else 's' }})
-                        </span>
-                    </td>
-                    <td class="td whitespace-nowrap text-right font-bold">{{ grupo.cotizado | clp }}</td>
-                    <td class="td whitespace-nowrap text-right font-bold">{{ grupo.real | clp }}</td>
-                    <td class="td"></td>
-                </tr>
-
-                {% for linea in costos.recursos if linea.material.category.value == grupo.categoria %}
-                {% set detalle = linea.detalle %}
-                {% set material = linea.material %}
-                <tr id="recurso-{{ detalle.id }}" class="hover:bg-gray-50/70">
-                    <td class="td">
-                        <span class="font-semibold text-sefel-black">{{ material.code }}</span>
-                        <span class="block text-sm text-neutral-500">
-                            {{ material.name }}
-                            {% if not material.is_active %}
-                                <span class="badge ml-2" title="El recurso fue desactivado en la base de datos: sigue en esta receta">Inactivo</span>
-                            {% endif %}
-                        </span>
-                    </td>
-                    <td class="td">
-                        <input form="editar-recurso-{{ detalle.id }}" name="unit" type="text" maxlength="30" required
-                               value="{{ detalle.unit }}" class="field w-24" aria-label="Unidad">
-                    </td>
-                    <td class="td text-right">
-                        <input form="editar-recurso-{{ detalle.id }}" name="cantidad" type="number" min="0.0001" step="any" required
-                               value="{{ detalle.cantidad | cantidad(para_input=true) }}" class="field w-32 text-right" aria-label="Cantidad">
-                    </td>
-                    <td class="td whitespace-nowrap text-right text-neutral-700">{{ material.unit_cost | clp }}</td>
-                    <td class="td whitespace-nowrap text-right font-bold text-sefel-black">{{ linea.parcial | clp }}</td>
-                    <td class="td whitespace-nowrap text-right {{ 'text-red-700' if linea.parcial_real > linea.parcial else 'text-neutral-700' }}">
-                        {{ linea.parcial_real | clp }}
-                    </td>
-                    <td class="td">
-                        <div class="flex justify-end gap-2">
-                            <form id="editar-recurso-{{ detalle.id }}" method="post"
-                                  action="/apu/{{ apu.id }}/recursos/{{ detalle.id }}"
-                                  hx-post="/apu/{{ apu.id }}/recursos/{{ detalle.id }}"
-                                  hx-target="#receta-apu" hx-swap="innerHTML">
-                                <button type="submit" class="btn btn-outline">Guardar</button>
-                            </form>
-                            <form method="post"
-                                  action="/apu/{{ apu.id }}/recursos/{{ detalle.id }}/eliminar"
-                                  hx-post="/apu/{{ apu.id }}/recursos/{{ detalle.id }}/eliminar"
+    <div class="card overflow-hidden">
+        <div class="overflow-x-auto">
+            <table class="w-full min-w-[60rem] text-left">
+                <thead class="border-b border-gray-100 bg-gray-50">
+                    <tr>
+                        <th class="th">Código</th>
+                        <th class="th">Recurso</th>
+                        <th class="th">Categoría</th>
+                        <th class="th">Unidad</th>
+                        <th class="th text-right">Cantidad</th>
+                        <th class="th text-right">Costo unitario</th>
+                        <th class="th text-right">Subtotal</th>
+                        <th class="th"><span class="sr-only">Quitar</span></th>
+                    </tr>
+                </thead>
+                <tbody class="divide-y divide-gray-100">
+                    {% for l in receta.lineas %}
+                    {% set d, m = l.detalle, l.material %}
+                    <tr id="linea-{{ d.id }}" class="hover:bg-gray-50/70 {{ '' if m.is_active else 'opacity-75' }}">
+                        <td class="td whitespace-nowrap text-neutral-500">{{ m.code }}</td>
+                        <td class="td font-semibold text-sefel-black">
+                            {{ m.name }}
+                            {% if not m.is_active %}<span class="badge ml-2" title="Recurso desactivado en la Base de Datos">Inactivo</span>{% endif %}
+                        </td>
+                        <td class="td text-neutral-700">{{ m.category | categoria_label }}</td>
+                        <td class="td text-neutral-500">{{ m.unit }}</td>
+                        <td class="td text-right">
+                            <form method="post" action="/apu/{{ apu.id }}/recursos/{{ d.id }}"
+                                  hx-post="/apu/{{ apu.id }}/recursos/{{ d.id }}"
                                   hx-target="#receta-apu" hx-swap="innerHTML"
-                                  hx-confirm="¿Quitar {{ material.code }} de la receta? El recurso sigue en la base de datos.">
-                                <button type="submit" class="btn btn-outline" aria-label="Quitar {{ material.code }}">Quitar</button>
+                                  hx-trigger="change">
+                                <input name="cantidad" type="number" min="0.0001" step="any" required
+                                       value="{{ d.cantidad | cantidad_input }}"
+                                       x-model="lineas[{{ loop.index0 }}].cantidad"
+                                       class="field w-28 text-right" aria-label="Cantidad de {{ m.name }}">
+                                <noscript><button type="submit" class="btn btn-outline mt-1">Guardar</button></noscript>
                             </form>
-                        </div>
-                    </td>
-                </tr>
-                {% endfor %}
-                {% endfor %}
-
-                {% if not costos.recursos %}
-                <tr>
-                    <td colspan="7" class="td py-8 text-center text-neutral-500">
-                        Este APU todavía no tiene recursos: búscalos arriba para armar la receta.
-                    </td>
-                </tr>
+                        </td>
+                        <td class="td whitespace-nowrap text-right text-neutral-700">{{ m.unit_cost | clp }}</td>
+                        <td class="td whitespace-nowrap text-right font-bold text-sefel-black"
+                            x-text="formatoClp(subtotal(lineas[{{ loop.index0 }}]))">{{ l.costo | clp }}</td>
+                        <td class="td text-right">
+                            <form method="post" action="/apu/{{ apu.id }}/recursos/{{ d.id }}/eliminar"
+                                  hx-post="/apu/{{ apu.id }}/recursos/{{ d.id }}/eliminar"
+                                  hx-target="#receta-apu" hx-swap="innerHTML"
+                                  hx-confirm="¿Quitar «{{ m.name }}» de la receta?">
+                                <button type="submit" class="text-neutral-500 hover:text-sefel-red"
+                                        aria-label="Quitar {{ m.name }}" title="Quitar de la receta">
+                                    {{ icono("eliminar", "size-[18px]") }}
+                                </button>
+                            </form>
+                        </td>
+                    </tr>
+                    {% else %}
+                    <tr>
+                        <td colspan="8" class="td py-10 text-center text-neutral-500">
+                            Esta receta todavía no tiene recursos. Búscalos arriba para agregarlos.
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+                {% if receta.lineas %}
+                <tfoot class="border-t border-gray-200 bg-gray-50 font-bold text-sefel-black">
+                    <tr>
+                        <td class="td" colspan="6">Total por {{ apu.unit }}</td>
+                        <td class="td whitespace-nowrap text-right" x-text="formatoClp(total)">{{ receta.total | clp }}</td>
+                        <td class="td"></td>
+                    </tr>
+                </tfoot>
                 {% endif %}
-            </tbody>
-            <tfoot class="border-t border-gray-200">
-                <tr>
-                    <td colspan="4" class="td font-bold text-sefel-black">Costo directo unitario (CDU) por {{ apu.unit }}</td>
-                    <td class="td whitespace-nowrap text-right font-extrabold text-sefel-black">{{ costos.unit_cost | clp }}</td>
-                    <td class="td whitespace-nowrap text-right font-extrabold text-sefel-black">{{ costos.real_unit_cost | clp }}</td>
-                    <td class="td"></td>
-                </tr>
-            </tfoot>
-        </table>
+            </table>
+        </div>
     </div>
-</section>
+</div>

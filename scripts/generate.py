@@ -1,3 +1,11 @@
+"""
+Herramienta para crear/revisar las tablas de la BD directamente desde los modelos.
+
+EN SIMPLE: compara las tablas que definen los modelos con las que tiene la base
+y crea las que falten. Útil en desarrollo; la app normal usa
+app/core/inicializacion.py (con Alembic).
+Uso: python -m scripts.generate --help
+"""
 # create_tables.py
 import argparse
 import sys
@@ -11,10 +19,11 @@ from app.core.db import crearArchivoBD, engine
 
 # --- IMPORTAR TODOS LOS MODELOS (obligatorio para registrarlos en metadata) ---
 from app.models.apu import APU, APUValidacion
-from app.models.material import Material
-from app.models.detalle_apu import DetalleApu
 from app.models.user import User, Presupuesto, UserRole
 from app.models.detalle_presupuesto import DetallePresupuesto
+from app.models.material import Material  # noqa: F401
+from app.models.detalle_apu import DetalleAPU  # noqa: F401
+from app.models.cliente import Cliente  # noqa: F401
 from app.models.auditoria import AuditoriaCuenta
 
 

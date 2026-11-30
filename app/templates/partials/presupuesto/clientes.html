@@ -1,0 +1,33 @@
+{#
+    partials/presupuesto/clientes.html — Resultados del buscador de clientes.
+    Cada botón fija el cliente en el estado Alpine del formulario (nombre, idCliente);
+    "Crear cliente nuevo" marca crear = true. Si hay varios clientes con el mismo
+    nombre, se muestran todos (con RUT) para elegir el correcto.
+    Lo devuelve GET /api/clientes/buscar (routers/clientes.py).
+-#}
+<ul class="divide-y divide-gray-100 rounded-lg border border-gray-200 bg-white shadow-lg" role="listbox">
+    {% if iguales > 1 %}
+    <li class="bg-gray-50 px-3 py-2 text-xs text-neutral-600">
+        Hay {{ iguales }} clientes llamados «{{ q }}»: elige el correcto.
+    </li>
+    {% endif %}
+    {% for c in clientes %}
+    <li role="option">
+        <button type="button"
+                class="flex w-full items-center justify-between gap-4 px-3 py-2 text-left text-sm hover:bg-gray-50"
+                @click='nombre = {{ c.name | tojson }}; idCliente = {{ c.id | string | tojson }}; crear = false; abierto = false'>
+            <span class="font-semibold text-sefel-black">{{ c.name }}</span>
+            <span class="text-xs text-gray-500">{{ ("RUT " ~ c.rut) if c.rut else "Sin RUT" }} · N.º {{ c.id }}</span>
+        </button>
+    </li>
+    {% endfor %}
+    {% if q %}
+    <li>
+        <button type="button"
+                class="flex w-full items-center gap-2 px-3 py-2 text-left text-sm font-semibold text-sefel-red hover:bg-gray-50"
+                @click="idCliente = ''; crear = true; abierto = false">
+            + Crear cliente nuevo «{{ q }}»
+        </button>
+    </li>
+    {% endif %}
+</ul>

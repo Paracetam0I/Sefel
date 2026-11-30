@@ -2,7 +2,9 @@
     Porcentajes de gastos, totales por categoría de APU y montos calculados.
     Se carga en el modal de presupuestos (#modal-presupuesto-body) o en página completa.
 #}
-{% set puede_editar = puede(usuario, "presupuestos_edicion") %}
+{# Se editan solo En elaboración; aprobado en adelante los montos quedan congelados #}
+{% set puede_editar = puede(usuario, "presupuestos_edicion") and presupuesto.es_editable %}
+{% set con_real = presupuesto.tiene_seguimiento %}
 
 {% macro pct(valor) -%}
     {{ valor if valor is string else "%g" | format(valor) }}
@@ -14,7 +16,7 @@
         <div>
             <h2 class="text-xl font-bold text-sefel-black">Porcentajes y totales</h2>
             <p class="mt-1 text-sm text-neutral-500">
-                {{ presupuesto.code }} · {{ presupuesto.client_name }}
+                {{ presupuesto.code }} · {{ presupuesto.client_name }} · {{ presupuesto.etiqueta_estado }}
             </p>
         </div>
         {% if not pagina_completa %}
@@ -40,9 +42,11 @@
                     <tr>
                         <th class="th">Categoría</th>
                         <th class="th text-right">Ítems</th>
-                        <th class="th text-right">Cotizado</th>
+                        <th class="th text-right">Valor APU</th>
+                        {% if con_real %}
                         <th class="th text-right">Real</th>
-                        <th class="th text-right">Diferencia</th>
+                        <th class="th text-right">Saldo</th>
+                        {% endif %}
                     </tr>
                 </thead>
                 <tbody class="divide-y divide-gray-100">
@@ -51,14 +55,16 @@
                         <td class="td font-semibold text-sefel-black">{{ c.categoria }}</td>
                         <td class="td text-right text-neutral-500">{{ c.cantidad_items }}</td>
                         <td class="td whitespace-nowrap text-right">{{ c.cotizado | clp }}</td>
+                        {% if con_real %}
                         <td class="td whitespace-nowrap text-right">{{ c.real | clp }}</td>
-                        <td class="td whitespace-nowrap text-right {{ 'text-red-700' if c.real > c.cotizado else 'text-green-700' if c.real < c.cotizado else 'text-neutral-500' }}">
-                            {{ (c.real - c.cotizado) | clp }}
+                        <td class="td whitespace-nowrap text-right {{ 'text-red-700' if c.saldo < 0 else 'text-green-700' if c.saldo > 0 else 'text-neutral-500' }}">
+                            {{ c.saldo | clp }}
                         </td>
+                        {% endif %}
                     </tr>
                     {% else %}
                     <tr>
-                        <td colspan="5" class="td py-6 text-center text-neutral-500">
+                        <td colspan="{{ 5 if con_real else 3 }}" class="td py-6 text-center text-neutral-500">
                             Este presupuesto todavía no tiene APU asignados.
                         </td>
                     </tr>
@@ -70,8 +76,10 @@
                         <td class="td">Total</td>
                         <td class="td text-right">{{ categorias | sum(attribute="cantidad_items") }}</td>
                         <td class="td whitespace-nowrap text-right">{{ presupuesto.total_cotizado | clp }}</td>
+                        {% if con_real %}
                         <td class="td whitespace-nowrap text-right">{{ presupuesto.total_real | clp }}</td>
-                        <td class="td whitespace-nowrap text-right">{{ (presupuesto.total_real - presupuesto.total_cotizado) | clp }}</td>
+                        <td class="td whitespace-nowrap text-right">{{ presupuesto.saldo | clp }}</td>
+                        {% endif %}
                     </tr>
                 </tfoot>
                 {% endif %}
@@ -107,19 +115,11 @@
                        min="0" max="100" step="0.01" required
                        value="{{ pct(datos.pct_utilidad) }}" class="field w-full">
             </div>
-            <div class="sm:col-span-3 grid grid-cols-1 gap-4 sm:grid-cols-2">
-                <div>
-                    <label for="costo_directo" class="label">Costo directo fijo (CLP)</label>
-                    <input id="costo_directo" name="costo_directo" type="number" min="0" step="1"
-                           value="{{ datos.costo_directo }}" class="field w-full">
-                    <p class="mt-1 text-xs text-neutral-500">0 = usar el total real de los ítems como base.</p>
-                </div>
-                <div>
-                    <label for="costo_neto" class="label">Costo neto fijo (CLP)</label>
-                    <input id="costo_neto" name="costo_neto" type="number" min="0" step="1"
-                           value="{{ datos.costo_neto }}" class="field w-full">
-                    <p class="mt-1 text-xs text-neutral-500">0 = usar el neto calculado (el IVA se aplica sobre el neto).</p>
-                </div>
+            <div class="sm:col-span-3">
+                <label for="costo_neto" class="label">Precio neto acordado (CLP, opcional)</label>
+                <input id="costo_neto" name="costo_neto" type="number" min="0" step="1"
+                       value="{{ datos.costo_neto }}" class="field w-full">
+                <p class="mt-1 text-xs text-neutral-500">0 = usar el neto calculado. El costo directo (suma de los APU) y el indirecto (gastos generales) se calculan solos.</p>
             </div>
         </fieldset>
 
@@ -135,10 +135,15 @@
             <div><dt class="text-neutral-500">Gastos generales</dt><dd class="font-semibold">{{ pct(presupuesto.pct_gastos_generales) }}%</dd></div>
             <div><dt class="text-neutral-500">IVA</dt><dd class="font-semibold">{{ pct(presupuesto.pct_iva) }}%</dd></div>
             <div><dt class="text-neutral-500">Utilidad</dt><dd class="font-semibold">{{ pct(presupuesto.pct_utilidad) }}%</dd></div>
-            <div><dt class="text-neutral-500">Costo directo fijo</dt><dd class="font-semibold">{{ presupuesto.costo_directo | clp if presupuesto.costo_directo else "No (usa el total real)" }}</dd></div>
-            <div><dt class="text-neutral-500">Costo neto fijo</dt><dd class="font-semibold">{{ presupuesto.costo_neto | clp if presupuesto.costo_neto else "No (usa el neto calculado)" }}</dd></div>
+            <div><dt class="text-neutral-500">Precio neto acordado</dt><dd class="font-semibold">{{ presupuesto.costo_neto | clp if presupuesto.costo_neto else "No (usa el neto calculado)" }}</dd></div>
         </dl>
-        <p class="mt-2 text-sm text-neutral-500">Tu rol solo permite consultar estos valores.</p>
+        <p class="mt-2 text-sm text-neutral-500">
+            {% if not presupuesto.es_editable %}
+                El presupuesto está {{ presupuesto.etiqueta_estado }}: sus porcentajes y montos están congelados.
+            {% else %}
+                Tu rol solo permite consultar estos valores.
+            {% endif %}
+        </p>
     </section>
     {% endif %}
 
@@ -147,13 +152,11 @@
         <h3 class="mb-2 text-sm font-semibold uppercase tracking-wide text-neutral-500">Montos calculados</h3>
         <dl class="divide-y divide-gray-100 rounded-lg border border-gray-100 text-sm">
             <div class="flex justify-between px-4 py-2.5">
-                <dt class="text-neutral-600">
-                    Base ({{ "costo directo fijo" if presupuesto.costo_directo else "total real" }})
-                </dt>
+                <dt class="text-neutral-600">Costo directo (suma de los APU)</dt>
                 <dd class="font-semibold">{{ presupuesto.base_calculo | clp }}</dd>
             </div>
             <div class="flex justify-between px-4 py-2.5">
-                <dt class="text-neutral-600">+ Gastos generales ({{ pct(presupuesto.pct_gastos_generales) }}%)</dt>
+                <dt class="text-neutral-600">+ Costos indirectos: gastos generales ({{ pct(presupuesto.pct_gastos_generales) }}%)</dt>
                 <dd>{{ presupuesto.monto_gastos_generales | clp }}</dd>
             </div>
             <div class="flex justify-between px-4 py-2.5">
@@ -166,7 +169,7 @@
             </div>
             {% if presupuesto.costo_neto %}
             <div class="flex justify-between px-4 py-2.5">
-                <dt class="text-neutral-600">Neto fijo (reemplaza al calculado)</dt>
+                <dt class="text-neutral-600">Precio neto acordado (reemplaza al calculado)</dt>
                 <dd>{{ presupuesto.costo_neto | clp }}</dd>
             </div>
             {% endif %}

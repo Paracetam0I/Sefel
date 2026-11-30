@@ -1,3 +1,14 @@
+{#
+    apu.html — Página del catálogo de APU (GET /apu, routers/apu.py).
+    EN SIMPLE: encabezado + botón "Agregar APU" + tabla. Crear/editar los datos generales
+      se hace en un modal; la receta (recursos) se edita en /apu/{id}.
+    TÉCNICO:
+      - Alpine `modalAbierto` controla el modal; HTMX carga dentro (#modal-contenido)
+        el formulario pedido a /apu/nuevo o /apu/{id}/editar.
+      - Los filtros hacen hx-get="/apu" y reemplazan solo #contenido-apu (la tabla).
+      - Tras guardar, el servidor responde la tabla con HX-Retarget="#contenido-apu"
+        y dispara "cerrar-modal-apu" (HX-Trigger-After-Settle).
+-#}
 {% extends "base.html" %}
 {% from "partials/ui.html" import icono, encabezado, stat_card %}
 
@@ -10,7 +21,7 @@
     @cerrar-modal-apu.window="modalAbierto = false"
     @keydown.escape.window="modalAbierto = false"
 >
-{% call encabezado("APU", "Análisis de precios unitarios: recetas que combinan recursos de la base de datos. Su costo se calcula solo.") %}
+{% call encabezado("APU", "Recetas de análisis de precios unitarios: cada APU suma los recursos de la Base de Datos que lleva.") %}
     <button
     type="button"
     class="btn btn-primary"

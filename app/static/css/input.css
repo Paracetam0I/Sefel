@@ -103,6 +103,11 @@
   .badge {
     @apply inline-flex whitespace-nowrap rounded-full bg-gray-100 px-3 py-1 text-xs font-medium text-neutral-700;
   }
+  /* Estados del presupuesto (StatusPresupuestos) */
+  .badge-draft { @apply bg-gray-100 text-neutral-700; }
+  .badge-approved { @apply bg-blue-50 text-blue-800; }
+  .badge-in_progress { @apply bg-amber-50 text-amber-800; }
+  .badge-finished { @apply bg-green-50 text-green-800; }
 
   /* Paginación */
   .page-btn {

@@ -1,53 +1,43 @@
-
+"""Validación de los formularios de APU (crear y editar)."""
 import pytest
+from pydantic import ValidationError
 from sqlmodel import Session, create_engine
 
-from app.core.routers.apu import _codigoExistente, _validar
-from app.models.apu import APU
+from app.core.routers.apu import _codigoExistente, _mensajeError
+from app.models.apu import APU, APUEdicionValidacion, APUValidacion
 
 
 @pytest.fixture
 def session():
     engine = create_engine("sqlite://")
     APU.__table__.create(engine)
-
     with Session(engine) as db:
         yield db
-
     engine.dispose()
 
 
 def datos_validos(**cambios):
-    datos = {
-        "code": "APU-001",
-        "name": "Excavación",
-        "unit": "m3",
-        "category": "",
-        "description": "",
-    }
+    datos = {"code": "APU-001", "name": "Excavación", "unit": "m3", "category": "", "description": ""}
     datos.update(cambios)
     return datos
 
 
-def test_codigo_obligatorio():
-    _, error = _validar(datos_validos(code=" "))
-    assert error == "El código es obligatorio y no puede estar vacío."
+def error(modelo, datos) -> str:
+    with pytest.raises(ValidationError) as exc:
+        modelo.model_validate(datos)
+    return _mensajeError(exc.value)
+
+
+def test_codigo_es_opcional_al_crear():
+    assert APUValidacion.model_validate(datos_validos(code=" ")).code is None
 
 
 def test_nombre_obligatorio():
-    _, error = _validar(datos_validos(name=" "))
-    assert error == "El nombre es obligatorio y no puede estar vacío."
+    assert error(APUValidacion, datos_validos(name=" ")) == "El nombre es obligatorio y no puede estar vacío."
 
 
 def test_unidad_obligatoria():
-    _, error = _validar(datos_validos(unit=" "))
-    assert error == "La unidad es obligatoria y no puede estar vacío."
-
-
-def test_apu_valido_no_lleva_costos():
-    datos, error = _validar(datos_validos())
-    assert error is None
-    assert "unit_cost" not in datos and "real_unit_cost" not in datos
+    assert error(APUValidacion, datos_validos(unit=" ")) == "La unidad es obligatoria y no puede estar vacío."
 
 
 @pytest.mark.parametrize(
@@ -60,52 +50,21 @@ def test_apu_valido_no_lleva_costos():
     ],
 )
 def test_longitud_maxima(campo, valor, mensaje):
-    _, error = _validar(datos_validos(**{campo: valor}))
-    assert error == mensaje
+    assert error(APUValidacion, datos_validos(**{campo: valor})) == mensaje
 
 
-def test_elimina_espacios_externos():
-    datos, error = _validar(
-        datos_validos(
-            code=" APU-001 ",
-            name=" Excavación ",
-            unit=" m3 ",
-        )
-    )
+def test_elimina_espacios_y_pasa_codigo_a_mayusculas():
+    datos = APUValidacion.model_validate(datos_validos(code=" apu-001 ", name=" Excavación ", unit=" m3 "))
+    assert (datos.code, datos.name, datos.unit) == ("APU-001", "Excavación", "m3")
 
-    assert error is None
-    assert datos["code"] == "APU-001"
-    assert datos["name"] == "Excavación"
-    assert datos["unit"] == "m3"
+
+def test_edicion_no_acepta_codigo_ni_nombre():
+    datos = APUEdicionValidacion.model_validate({"unit": "m2", "code": "X", "name": "Y"})
+    assert not hasattr(datos, "code") and not hasattr(datos, "name")
 
 
 def test_codigo_duplicado_sin_distinguir_mayusculas(session):
-    apu = APU(
-        code="APU-001",
-        name="Excavación",
-        unit="m3",
-    )
-    session.add(apu)
+    session.add(APU(code="APU-001", name="Excavación", unit="m3"))
     session.commit()
-
     assert _codigoExistente(session, "apu-001") is True
-
-
-def test_codigo_no_duplicado(session):
     assert _codigoExistente(session, "APU-002") is False
-
-
-def test_edicion_no_detecta_su_propio_codigo_como_duplicado(session):
-    apu = APU(
-        code="APU-001",
-        name="Excavación",
-        unit="m3",
-    )
-    session.add(apu)
-    session.commit()
-
-    assert _codigoExistente(
-        session,
-        "apu-001",
-        excluir_id=apu.id,
-    ) is False

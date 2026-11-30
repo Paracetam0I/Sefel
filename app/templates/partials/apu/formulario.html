@@ -1,4 +1,18 @@
+{#
+    partials/apu/formulario.html — Datos generales del APU (crear o editar), fragmento del modal.
+    EN SIMPLE: código (opcional al crear), nombre, unidad, categoría y descripción.
+      El costo NO se escribe: sale de la receta (se edita en /apu/{id}).
+      Al editar, el código y el nombre quedan bloqueados.
+    TÉCNICO: hx-post a /apu (crear) o /apu/{id} (editar). Si hay error, el servidor
+      devuelve este fragmento con `error` y reemplaza al anterior (hx-target
+      "closest .formulario-apu"), sirva en el modal del catálogo o en el de la
+      receta; al crear bien responde HX-Redirect a la receta.
+      `apu` puede ser None, un APU o un dict con lo escrito.
+-#}
+{% from "partials/ui.html" import icono %}
+{% set editar = modo == "editar" %}
 
+<div class="formulario-apu">
 {% if error %}
     <div class="mb-5 rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-700" role="alert">
         {{ error }}
@@ -7,25 +21,36 @@
 
 <form
     method="post"
-    action="{{ '/apu/' ~ apu.id if modo == 'editar' else '/apu' }}"
-    hx-post="{{ '/apu/' ~ apu.id if modo == 'editar' else '/apu' }}"
-    hx-target="#modal-contenido"
-    hx-swap="innerHTML"
+    action="{{ '/apu/' ~ apu.id if editar else '/apu' }}"
+    hx-post="{{ '/apu/' ~ apu.id if editar else '/apu' }}"
+    hx-target="closest .formulario-apu"
+    hx-swap="outerHTML"
 >
     <div class="grid grid-cols-1 gap-5 sm:grid-cols-2">
 
+        {% if editar %}
         <div>
-            <label for="code" class="label">Código</label>
+            <span class="label">Código</span>
+            <p class="field flex w-full items-center gap-2 bg-gray-50 text-neutral-500">{{ icono("candado") }} {{ apu.code }}</p>
+        </div>
+        <div>
+            <span class="label">Nombre</span>
+            <p class="field flex w-full items-center gap-2 bg-gray-50 text-neutral-500">{{ icono("candado") }} {{ apu.name }}</p>
+        </div>
+        <p class="sm:col-span-2 -mt-3 text-xs text-neutral-500">El código y el nombre de un APU no se pueden modificar una vez creado.</p>
+        {% else %}
+        <div>
+            <label for="code" class="label">Código <span class="font-normal text-neutral-500">(opcional)</span></label>
             <input
                 id="code"
                 name="code"
                 type="text"
-                value="{{ apu.code if apu else '' }}"
+                value="{{ apu.code if apu and apu.code else '' }}"
                 maxlength="50"
                 pattern="{{ REGLAS_HTML.texto.patron }}"
                 title="{{ REGLAS_HTML.texto.ayuda }}"
-                required
                 class="field w-full uppercase"
+                placeholder="Vacío = APU-0001, APU-0002…"
             >
         </div>
 
@@ -41,8 +66,10 @@
                 title="{{ REGLAS_HTML.texto.ayuda }}"
                 required
                 class="field w-full"
+                placeholder="Ej. Radier e 10 cm"
             >
         </div>
+        {% endif %}
 
         <div>
             <label for="unit" class="label">Unidad</label>
@@ -54,12 +81,12 @@
                 maxlength="30"
                 required
                 class="field w-full"
-                placeholder="Ej. m², m³, kg"
+                placeholder="Ej. m², m³, kg, gl"
             >
         </div>
 
         <div>
-            <label for="category" class="label">Categoría</label>
+            <label for="category" class="label">Categoría (partida)</label>
             <input
                 id="category"
                 name="category"
@@ -69,17 +96,8 @@
                 pattern="{{ REGLAS_HTML.texto.patron }}"
                 title="{{ REGLAS_HTML.texto.ayuda }}"
                 class="field w-full"
+                placeholder="Ej. Obra gruesa"
             >
-        </div>
-
-        <div class="sm:col-span-2 rounded-lg border border-gray-200 bg-gray-50 p-4 text-sm text-neutral-600">
-            El APU es una receta: su costo unitario se calcula sumando cantidad × precio
-            de los recursos de la <a href="/base-datos" class="font-semibold text-sefel-red hover:underline">Base de datos</a>.
-            {% if modo == "editar" %}
-                Los recursos se gestionan en la <a href="/apu/{{ apu.id }}" class="font-semibold text-sefel-red hover:underline">receta del APU</a>.
-            {% else %}
-                Después de guardarlo, ábrelo en el listado para agregar sus recursos.
-            {% endif %}
         </div>
 
         <div class="sm:col-span-2">
@@ -92,19 +110,26 @@
             >{{ apu.description if apu and apu.description else '' }}</textarea>
         </div>
 
+        {% if not editar %}
+        <p class="sm:col-span-2 rounded-lg bg-gray-50 p-3 text-sm text-neutral-600">
+            Al guardar se abre la receta del APU para agregarle los recursos (materiales,
+            mano de obra, maquinaria…). Su costo se calcula a partir de ellos.
+        </p>
+        {% endif %}
     </div>
 
     <div class="mt-6 flex justify-end gap-3 border-t border-gray-100 pt-5">
         <button
             type="button"
             class="btn btn-outline"
-            @click="$dispatch('cerrar-modal-apu')"
+            @click="$dispatch('cerrar-modal-apu'); $dispatch('cerrar-modal-presupuesto')"
         >
             Cancelar
         </button>
 
         <button type="submit" class="btn btn-primary">
-            {{ "Guardar cambios" if modo == "editar" else "Guardar APU" }}
+            {{ "Guardar cambios" if editar else "Crear y armar receta" }}
         </button>
     </div>
 </form>
+</div>

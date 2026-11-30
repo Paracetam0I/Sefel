@@ -6,14 +6,15 @@ from sqlmodel import Session, SQLModel, create_engine, select
 import app.core.db as db
 import client
 from app.core import inicializacion
-from app.core.calculos import costosDeApus
+from app.core.calculos import costosApus
 from app.models.apu import APU
-from app.models.material import Material
 from app.models.detalle_presupuesto import DetallePresupuesto
-from app.models.presupuesto import Presupuesto
+from app.models.material import Material
+from app.models.presupuesto import Presupuesto, StatusPresupuestos
 from app.models.user import User, UserRole
 from scripts import iniciar, seed_admin
-from scripts.seed_apus import SEED_APUS, SEED_MATERIALES, sembrarApus
+from scripts.seed_apus import SEED_APUS, sembrarApus
+from scripts.seed_materiales import SEED_MATERIALES
 from scripts.seed_presupuestos import SEED_PRESUPUESTOS, sembrarPresupuestos
 
 
@@ -28,13 +29,9 @@ def test_seed_apus_crea_el_catalogo_y_es_idempotente(session):
     apus = session.exec(select(APU)).all()
     assert len(apus) == len(SEED_APUS)
     assert any(not a.is_active for a in apus)            # incluye un APU inactivo
+    costos = costosApus(session)
+    assert all(costos.get(a.id, 0) > 0 for a in apus)    # todos tienen receta
     assert len(session.exec(select(Material)).all()) == len(SEED_MATERIALES)
-
-    # Todos los APU tienen receta, y su costo sale de ella
-    costos = costosDeApus(session)
-    assert all(costos[a.id]["recursos"] > 0 for a in apus)
-    og001 = next(a for a in apus if a.code == "OG-001")
-    assert costos[og001.id]["unit_cost"] == 95_000        # 1,05 m3 hormigón + MO + herramientas
 
 
 def test_seed_presupuestos_requiere_usuarios(session):
@@ -54,8 +51,11 @@ def test_seed_presupuestos_calcula_totales_y_es_idempotente(session, user):
         detalles = session.exec(
             select(DetallePresupuesto).where(DetallePresupuesto.id_presupuesto == p.id_presupuesto)
         ).all()
-        assert p.total_real == sum(d.real_subtotal for d in detalles) > 0
-        assert p.total_cotizado == sum(d.subtotal for d in detalles)
+        assert p.total_real == sum(d.real_subtotal for d in detalles)
+        assert p.total_cotizado == sum(d.subtotal for d in detalles) > 0
+        assert p.id_cliente is not None
+        # Con seguimiento solo los que ya no están en elaboración
+        assert (p.total_real > 0) == (p.status != StatusPresupuestos.DRAFT)
         assert p.monto_total == p.neto + p.monto_iva
         assert p.id_usuario == user.id                   # sin 'presupuestos', usa el ADMIN
 
@@ -81,8 +81,7 @@ def test_prepara_una_bd_nueva_y_luego_la_reconoce_al_dia(bd_temporal):
     assert iniciar.verificarTablas() == []
 
     tablas = set(inspect(bd_temporal).get_table_names())
-    assert {"user", "apu", "presupuesto", "detalle_presupuesto", "auditoria_cuentas",
-            "materiales", "detalles_apu", "alembic_version"} <= tablas
+    assert {"user", "apu", "presupuesto", "detalle_presupuesto", "auditoria_cuentas", "alembic_version"} <= tablas
 
     assert iniciar.prepararBaseDatos().startswith("al día")
 

@@ -1,10 +1,34 @@
-{# Los errores vuelven a este modal; al guardar bien, el servidor redirige la
-   respuesta al listado con HX-Retarget. Reglas en app/core/validaciones.py #}
-{% set texto = REGLAS_HTML.texto %}
+{#
+    partials/presupuesto/formulario.html — Crear o editar un presupuesto (fragmento del modal).
+    EN SIMPLE:
+      - El código lo asigna el sistema (PRE-<año>-<NNN>) y no se cambia.
+      - El nombre se escribe al crear y después queda bloqueado.
+      - Cliente: al escribir aparece la lista de clientes que coinciden; se elige
+        uno o se pulsa "Crear cliente nuevo". Si hay varios con el mismo nombre,
+        aparecen todos (con su RUT) para elegir el correcto.
+      - Fechas: solo del año actual o del siguiente.
+      - El estado no se elige aquí: se cambia desde el listado (Aprobar, etc.).
+    TÉCNICO: Alpine guarda nombre, idCliente y crear; los resultados vienen de
+      GET /api/clientes/buscar (partials/presupuesto/clientes.html), cuyos botones
+      cambian esas variables. Los errores vuelven a este mismo modal; al guardar
+      bien el servidor redirige la respuesta al listado con HX-Retarget.
+-#}
+{% from "partials/ui.html" import icono %}
+{% set editar = modo == "editar" %}
 {% set texto_p = REGLAS_HTML.texto_puntuacion %}
-<form hx-post="{{ '/presupuestos/' ~ presupuesto.id_presupuesto if modo == 'editar' else '/presupuestos' }}"
+{% set cliente_editable = presupuesto.es_editable %}
+
+<form method="post"
+      action="{{ '/presupuestos/' ~ presupuesto.id_presupuesto if editar else '/presupuestos' }}"
+      hx-post="{{ '/presupuestos/' ~ presupuesto.id_presupuesto if editar else '/presupuestos' }}"
       hx-target="#modal-presupuesto-body" hx-swap="innerHTML"
-      x-data="{ inicio: '{{ presupuesto.start_date or '' }}' }"
+      x-data='{
+          inicio: {{ (presupuesto.start_date or "") | tojson }},
+          nombre: {{ (presupuesto.client_name or "") | tojson }},
+          idCliente: {{ (presupuesto.id_cliente or "") | string | tojson }},
+          crear: false,
+          abierto: false
+      }'
       class="space-y-4">
 
     {% if error %}
@@ -12,56 +36,88 @@
     {% endif %}
 
     <div class="grid grid-cols-2 gap-4">
-        <label class="block">
+        <div class="block">
             <span class="text-sm font-medium">Código</span>
-            <input name="code" value="{{ presupuesto.code }}" class="field w-full uppercase" required maxlength="50"
-                   pattern="{{ texto.patron }}" title="{{ texto.ayuda }}">
+            <p class="field flex w-full items-center gap-2 bg-gray-50 text-neutral-500">
+                {{ icono("candado") }}
+                {% if editar %}{{ presupuesto.code }}{% else %}Se asigna al guardar{% endif %}
+            </p>
+        </div>
+
+        {# Cliente con autocompletado #}
+        <div class="relative block" @click.outside="abierto = false">
+            <label for="client_name" class="text-sm font-medium">Cliente</label>
+            {% if cliente_editable %}
+            <input id="client_name" name="client_name" x-model="nombre" class="field w-full" required maxlength="50"
+                   autocomplete="off" pattern="{{ texto_p.patron }}" title="{{ texto_p.ayuda }}"
+                   placeholder="Escribe para buscar o crear…"
+                   @input="idCliente = ''; crear = false; abierto = true"
+                   @focus="abierto = true"
+                   @keydown.enter.prevent
+                   hx-get="/api/clientes/buscar" hx-trigger="input changed delay:300ms"
+                   hx-target="#resultados-clientes" hx-swap="innerHTML">
+            <input type="hidden" name="id_cliente" :value="idCliente">
+            <input type="hidden" name="crear_cliente" :value="crear ? '1' : ''">
+            <div id="resultados-clientes" x-show="abierto && nombre && !idCliente && !crear"
+                 class="absolute left-0 right-0 z-30 mt-1"></div>
+            <p class="mt-1 text-xs" x-cloak>
+                <span x-show="idCliente" class="text-green-700">✓ Cliente seleccionado</span>
+                <span x-show="crear" class="text-sefel-red">Se creará un cliente nuevo «<span x-text="nombre"></span>»</span>
+                <span x-show="!idCliente && !crear && nombre" class="text-neutral-500">Elige un cliente de la lista o crea uno nuevo.</span>
+            </p>
+            {% else %}
+            <p class="field flex w-full items-center gap-2 bg-gray-50 text-neutral-500">{{ icono("candado") }} {{ presupuesto.client_name }}</p>
+            <p class="mt-1 text-xs text-neutral-500">El cliente solo se cambia mientras el presupuesto está en elaboración.</p>
+            {% endif %}
+        </div>
+
+        {% if cliente_editable %}
+        <label class="block" x-show="crear" x-cloak>
+            <span class="text-sm font-medium">RUT del cliente nuevo <span class="font-normal text-neutral-500">(opcional)</span></span>
+            <input name="cliente_rut" value="{{ presupuesto.cliente_rut or '' }}" class="field w-full" maxlength="12"
+                   placeholder="Ej. 76123456-7">
         </label>
-        <label class="block">
-            <span class="text-sm font-medium">Cliente</span>
-            <input name="client_name" value="{{ presupuesto.client_name }}" class="field w-full" required maxlength="50"
-                   pattern="{{ texto_p.patron }}" title="{{ texto_p.ayuda }}">
-        </label>
+        {% endif %}
+
         <label class="block">
             <span class="text-sm font-medium">Ingreso estimado</span>
             <input type="number" name="estimate_income" value="{{ presupuesto.estimate_income }}" class="field w-full" required min="0">
         </label>
         <label class="block">
-            <span class="text-sm font-medium">Estado</span>
-            <select name="status" class="field select w-full">
-                {% for e in estados %}
-                <option value="{{ e.value }}" {% if e.value == presupuesto.status %}selected{% endif %}>
-                    {{ {"DRAFT": "Borrador", "ACTIVE": "Activo", "CLOSE": "Cerrado"}[e.value] }}
-                </option>
-                {% endfor %}
-            </select>
-        </label>
-        <label class="block">
             <span class="text-sm font-medium">Inicio</span>
             <input type="date" name="start_date" value="{{ presupuesto.start_date }}" class="field w-full" required
-                   min="{{ REGLAS_HTML.fecha_min }}" max="{{ REGLAS_HTML.fecha_max }}" x-model="inicio">
+                   {% if not editar %}min="{{ REGLAS_HTML.fecha_min }}" max="{{ REGLAS_HTML.fecha_max }}"{% endif %}
+                   x-model="inicio">
         </label>
         <label class="block">
             <span class="text-sm font-medium">Término</span>
             {# El término no puede ser anterior al inicio: su mínimo sigue a la fecha de inicio #}
             <input type="date" name="end_date" value="{{ presupuesto.end_date }}" class="field w-full" required
-                   min="{{ REGLAS_HTML.fecha_min }}" :min="inicio || '{{ REGLAS_HTML.fecha_min }}'"
-                   max="{{ REGLAS_HTML.fecha_max }}">
+                   :min="inicio || '{{ REGLAS_HTML.fecha_min }}'"
+                   {% if not editar %}max="{{ REGLAS_HTML.fecha_max }}"{% endif %}>
         </label>
     </div>
+    <p class="-mt-2 text-xs text-neutral-500">
+        Las fechas deben estar entre el {{ REGLAS_HTML.fecha_min | replace("-", "/") }} y el {{ REGLAS_HTML.fecha_max | replace("-", "/") }} (año actual o siguiente).
+    </p>
 
-    <label class="block">
-        <span class="text-sm font-medium">Nombre</span>
+    <div class="block">
+        <label for="description" class="text-sm font-medium">Nombre</label>
         {# En la BD el campo sigue siendo `description` #}
-        <input name="description" value="{{ presupuesto.description }}" class="field w-full" required maxlength="500"
+        {% if editar %}
+        <p class="field flex w-full items-center gap-2 bg-gray-50 text-neutral-500">{{ icono("candado") }} {{ presupuesto.description }}</p>
+        <p class="mt-1 text-xs text-neutral-500">El código y el nombre no se pueden modificar una vez creado el presupuesto.</p>
+        {% else %}
+        <input id="description" name="description" value="{{ presupuesto.description }}" class="field w-full" required maxlength="500"
                pattern="{{ texto_p.patron }}" title="{{ texto_p.ayuda }}">
-    </label>
+        {% endif %}
+    </div>
 
     <div class="flex justify-end gap-3 pt-2">
         <button type="button" class="btn btn-outline"
                 @click="$dispatch('cerrar-modal-presupuesto')">Cancelar</button>
         <button type="submit" class="btn btn-primary">
-            {{ "Guardar cambios" if modo == "editar" else "Crear presupuesto" }}
+            {{ "Guardar cambios" if editar else "Crear presupuesto" }}
         </button>
     </div>
 </form>

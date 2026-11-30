@@ -1,0 +1,225 @@
+"""
+seguimiento.py — Control de Seguimiento de presupuestos (costo real vs APU).
+
+EN SIMPLE
+    Cuando un presupuesto se aprueba, sus precios quedan congelados y empieza
+    el seguimiento: para cada APU del presupuesto se ve el VALOR DEL APU (lo
+    presupuestado) y SEFEL registra el VALOR REAL (lo que realmente costó).
+    El SALDO es la diferencia: positivo = sobra; negativo = sobrecosto.
+
+    Los presupuestos se ven separados por estado: Aprobado, En ejecución y
+    Terminado (una pestaña por estado, más "Todos").
+
+TÉCNICO
+    Rutas (lectura: ROLES_PRESUPUESTOS_LECTURA, VIEWER incluido):
+      GET  /seguimiento?estado=&q=                     lista por estado
+      GET  /seguimiento/{id}                           detalle por ítem
+      POST /seguimiento/{id}/items/{item_id}           guardar valor real (edición)
+    Al guardar con HTMX se responde la fila actualizada y, fuera de banda
+    (hx-swap-oob), las tarjetas de totales.
+"""
+from urllib.parse import urlencode
+
+from fastapi import APIRouter, Depends, Form, Request
+from fastapi.responses import RedirectResponse
+from sqlmodel import Session, select
+
+from app.core.calculos import (
+    calcularSaldo,
+    lineasSeguimiento,
+    recalcularPresupuesto,
+    totalesPorCategoria,
+)
+from app.core.db import getSession
+from app.core.dependencies import CurrentUser, requireRoles
+from app.core.flash import flash
+from app.core.permisos import ROLES_PRESUPUESTOS_LECTURA, UsuarioPresupuestosEdicion
+from app.core.validaciones import convertirMonto
+from app.models.apu import APU
+from app.models.detalle_presupuesto import DetallePresupuesto
+from app.models.presupuesto import (
+    ESTADOS_SEGUIMIENTO,
+    ETIQUETAS_ESTADO,
+    Presupuesto,
+)
+from app.templates import templates
+
+router = APIRouter(
+    tags=["seguimiento"],
+    dependencies=[Depends(requireRoles(*ROLES_PRESUPUESTOS_LECTURA))],
+)
+
+LISTA_URL = "/seguimiento"
+VALOR_REAL_MAXIMO = 100_000_000_000   # 100 mil millones: evita errores de tipeo
+
+
+def _esHtmx(request: Request) -> bool:
+    return request.headers.get("HX-Request") == "true"
+
+
+def _totales(presupuestos: list[Presupuesto]) -> dict:
+    valor_apu = sum(p.total_cotizado for p in presupuestos)
+    valor_real = sum(p.total_real for p in presupuestos)
+    return {
+        "cantidad": len(presupuestos),
+        "valor_apu": valor_apu,
+        "valor_real": valor_real,
+        "saldo": calcularSaldo(valor_apu, valor_real),
+    }
+
+
+@router.get("/seguimiento")
+def listar(
+    request: Request,
+    usuario: CurrentUser,
+    session: Session = Depends(getSession),
+    estado: str = "",
+    q: str = "",
+):
+    """Lista de presupuestos con seguimiento, filtrada por estado (pestañas) y texto."""
+    estados = [e.value for e in ESTADOS_SEGUIMIENTO]
+    if estado not in estados:
+        estado = ""
+
+    todos = session.exec(
+        select(Presupuesto)
+        .where(Presupuesto.status.in_(ESTADOS_SEGUIMIENTO))
+        .order_by(Presupuesto.updated_at.desc(), Presupuesto.id_presupuesto.desc())
+    ).all()
+
+    texto = q.strip().casefold()
+    visibles = [
+        p for p in todos
+        if (not estado or p.status.value == estado)
+        and (not texto or texto in f"{p.code} {p.client_name} {p.description}".casefold())
+    ]
+    conteo = {e: sum(1 for p in todos if p.status.value == e) for e in estados}
+
+    return templates.TemplateResponse(
+        request=request,
+        name="partials/seguimiento/tabla.html" if _esHtmx(request) else "seguimiento.html",
+        context={
+            "usuario": usuario,
+            "presupuestos": visibles,
+            "totales": _totales(visibles),
+            "estado": estado,
+            "estados": estados,
+            "etiquetas_estado": ETIQUETAS_ESTADO,
+            "conteo": conteo,
+            "total_todos": len(todos),
+            "q": q,
+        },
+    )
+
+
+def _contextoDetalle(session: Session, usuario, presupuesto: Presupuesto) -> dict:
+    return {
+        "usuario": usuario,
+        "presupuesto": presupuesto,
+        "lineas": lineasSeguimiento(session, presupuesto),
+        "categorias": totalesPorCategoria(session, presupuesto),
+        "etiquetas_estado": ETIQUETAS_ESTADO,
+    }
+
+
+@router.get("/seguimiento/{presupuesto_id}")
+def mostrarDetalle(
+    presupuesto_id: int,
+    request: Request,
+    usuario: CurrentUser,
+    session: Session = Depends(getSession),
+):
+    presupuesto = session.get(Presupuesto, presupuesto_id)
+    if presupuesto is None:
+        flash(request, "El presupuesto solicitado no existe.", "error")
+        return RedirectResponse(LISTA_URL, status_code=303)
+    if not presupuesto.tiene_seguimiento:
+        flash(
+            request,
+            f"El presupuesto {presupuesto.code} está {presupuesto.etiqueta_estado}: "
+            "apruébalo para empezar su seguimiento.",
+            "warning",
+        )
+        return RedirectResponse(f"/presupuestos/{presupuesto_id}/items", status_code=303)
+
+    return templates.TemplateResponse(
+        request=request,
+        name="seguimiento_detalle.html",
+        context=_contextoDetalle(session, usuario, presupuesto),
+    )
+
+
+@router.post("/seguimiento/{presupuesto_id}/items/{item_id}")
+def guardarValorReal(
+    presupuesto_id: int,
+    item_id: int,
+    request: Request,
+    usuario: UsuarioPresupuestosEdicion,
+    valor_real: str = Form(""),
+    session: Session = Depends(getSession),
+):
+    """Guarda el valor real de un ítem y recalcula total real y saldo del presupuesto."""
+    destino = f"{LISTA_URL}/{presupuesto_id}"
+    presupuesto = session.get(Presupuesto, presupuesto_id)
+    if presupuesto is None:
+        flash(request, "El presupuesto solicitado no existe.", "error")
+        return RedirectResponse(LISTA_URL, status_code=303)
+
+    item = session.get(DetallePresupuesto, item_id)
+    error = None
+    if item is None or item.id_presupuesto != presupuesto.id_presupuesto:
+        error = "El ítem solicitado no existe."
+    elif not presupuesto.tiene_seguimiento:
+        error = "Solo se registran valores reales en presupuestos aprobados, en ejecución o terminados."
+    else:
+        # Vacío = 0 (todavía sin gasto registrado)
+        monto = convertirMonto(valor_real) if valor_real.strip() else 0
+        if monto is None or monto > VALOR_REAL_MAXIMO:
+            error = "El valor real debe ser un monto entero mayor o igual a 0 (CLP)."
+
+    if error:
+        flash(request, error, "error")
+        if _esHtmx(request) and item is not None and item.id_presupuesto == presupuesto.id_presupuesto:
+            session.refresh(item)
+            return _respuestaFila(request, usuario, session, presupuesto, item)
+        return RedirectResponse(destino, status_code=303)
+
+    item.real_subtotal = monto
+    session.add(item)
+    session.flush()
+    recalcularPresupuesto(session, presupuesto)
+    session.commit()
+    flash(request, "Valor real guardado.", "success")
+
+    if _esHtmx(request):
+        return _respuestaFila(request, usuario, session, presupuesto, item)
+    return RedirectResponse(f"{destino}#item-{item_id}", status_code=303)
+
+
+def _respuestaFila(request: Request, usuario, session: Session, presupuesto: Presupuesto, item):
+    """Fila del ítem + tarjetas de totales (fuera de banda)."""
+    apu = session.get(APU, item.id_apu)
+    linea = {
+        "detalle": item,
+        "apu": apu,
+        "valor_apu": item.subtotal,
+        "valor_real": item.real_subtotal,
+        "saldo": calcularSaldo(item.subtotal, item.real_subtotal),
+        "avance": round(item.real_subtotal / item.subtotal * 100, 1) if item.subtotal else None,
+    }
+    return templates.TemplateResponse(
+        request=request,
+        name="partials/seguimiento/fila.html",
+        context={
+            "usuario": usuario,
+            "presupuesto": presupuesto,
+            "linea": linea,
+            "totales_oob": True,
+        },
+    )
+
+
+def urlSeguimiento(estado: str = "", q: str = "") -> str:
+    """Para enlaces desde otras vistas (p. ej. el dashboard)."""
+    parametros = urlencode({k: v for k, v in {"estado": estado, "q": q}.items() if v})
+    return f"{LISTA_URL}?{parametros}" if parametros else LISTA_URL

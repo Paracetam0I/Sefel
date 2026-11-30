@@ -1,7 +1,8 @@
-﻿from sqlmodel import select
+﻿"""APU como receta: crear, código automático, código/nombre bloqueados y costo calculado."""
+from sqlmodel import select
 
 from app.models.apu import APU
-
+from tests.fabricas import HTMX, crearApu, crearMaterial
 
 DATOS_APU = {
     "code": "APU-001",
@@ -12,102 +13,68 @@ DATOS_APU = {
 }
 
 
-def test_crear_apu(logged_in_client, session):
+def test_crear_apu_abre_su_receta(logged_in_client, session):
     response = logged_in_client.post("/apu", data=DATOS_APU, follow_redirects=False)
 
+    apu = session.exec(select(APU).where(APU.code == "APU-001")).one()
     assert response.status_code == 303
-    assert response.headers["location"] == "/apu"
-
-    apu = session.exec(
-        select(APU).where(APU.code == "APU-001")
-    ).first()
-
-    assert apu is not None
+    assert response.headers["location"] == f"/apu/{apu.id}"
     assert apu.name == "Hormigón H25"
-    assert apu.recursos == []          # la receta se arma después, en /apu/{id}
+    assert not hasattr(apu, "unit_cost")          # el costo ya no es columna
 
 
-def test_editar_apu(logged_in_client, session):
-    apu = APU(**DATOS_APU)
-    session.add(apu)
-    session.commit()
-    session.refresh(apu)
+def test_crear_apu_con_htmx_redirige_a_la_receta(logged_in_client, session):
+    response = logged_in_client.post("/apu", data=DATOS_APU, headers=HTMX)
+    apu = session.exec(select(APU)).one()
+    assert response.status_code == 200
+    assert response.headers["HX-Redirect"] == f"/apu/{apu.id}"
 
-    datos = {
-        **DATOS_APU,
-        "name": "Hormigón H30",
-    }
+
+def test_codigo_vacio_se_asigna_correlativo(logged_in_client, session):
+    logged_in_client.post("/apu", data={**DATOS_APU, "code": ""}, headers=HTMX)
+    logged_in_client.post("/apu", data={**DATOS_APU, "code": " ", "name": "Otro"}, headers=HTMX)
+    assert sorted(session.exec(select(APU.code)).all()) == ["APU-0001", "APU-0002"]
+
+
+def test_editar_no_cambia_codigo_ni_nombre(logged_in_client, session):
+    apu = crearApu(session, code="APU-001", name="Hormigón H25")
 
     response = logged_in_client.post(
         f"/apu/{apu.id}",
-        data=datos,
+        data={"code": "OTRO", "name": "Nombre nuevo", "unit": "m2", "category": "Pavimentos"},
         follow_redirects=False,
     )
 
     assert response.status_code == 303
-    assert response.headers["location"] == "/apu"
-
     session.refresh(apu)
-    assert apu.name == "Hormigón H30"
+    assert (apu.code, apu.name) == ("APU-001", "Hormigón H25")   # bloqueados
+    assert (apu.unit, apu.category) == ("m2", "Pavimentos")      # editables
+
+
+def test_formulario_de_edicion_muestra_codigo_y_nombre_bloqueados(logged_in_client, session):
+    apu = crearApu(session)
+    html = logged_in_client.get(f"/apu/{apu.id}/editar", headers=HTMX).text
+    assert 'name="code"' not in html and 'name="name"' not in html
+    assert "no se pueden modificar" in html
 
 
 def test_rechazar_codigo_duplicado_al_crear(logged_in_client, session):
-    session.add(APU(**DATOS_APU))
-    session.commit()
-
-    datos = {**DATOS_APU, "code": "apu-001"}
-
-    response = logged_in_client.post("/apu", data=datos)
-
+    crearApu(session, code="APU-001")
+    response = logged_in_client.post("/apu", data={**DATOS_APU, "code": "apu-001"})
     assert response.status_code == 400
     assert "Ya existe un APU" in response.text
 
 
-def test_rechazar_codigo_duplicado_al_editar(logged_in_client, session):
-    primero = APU(**DATOS_APU)
-    segundo = APU(
-        **{
-            **DATOS_APU,
-            "code": "APU-002",
-            "name": "Excavación",
-        }
-    )
-    session.add_all([primero, segundo])
-    session.commit()
-    session.refresh(segundo)
-
-    datos = {
-        **DATOS_APU,
-        "code": "apu-001",
-        "name": "Excavación modificada",
-    }
-
-    response = logged_in_client.post(
-        f"/apu/{segundo.id}",
-        data=datos,
-    )
-
-    assert response.status_code == 400
-    assert "Ya existe otro APU" in response.text
-
-
 def test_rechazar_nombre_vacio(logged_in_client):
-    datos = {**DATOS_APU, "name": "   "}
-
-    response = logged_in_client.post("/apu", data=datos)
-
+    response = logged_in_client.post("/apu", data={**DATOS_APU, "name": "   "})
     assert response.status_code == 400
     assert "nombre" in response.text.lower()
 
 
-def test_el_formulario_de_apu_ya_no_pide_costos(logged_in_client):
-    # El costo del APU se calcula con sus recursos: no se ingresa a mano
-    formulario = logged_in_client.get("/apu/nuevo", headers={"HX-Request": "true"}).text
+def test_listado_muestra_el_costo_de_la_receta(logged_in_client, session):
+    cemento = crearMaterial(session, "Cemento", 6490)
+    jornal = crearMaterial(session, "Jornal", 5000)
+    crearApu(session, code="OG-1", receta=[(cemento, 0.5), (jornal, 2)])   # 3.245 + 10.000
 
-    assert 'name="unit_cost"' not in formulario
-    assert 'name="real_unit_cost"' not in formulario
-    assert "/base-datos" in formulario
-
-
-
-
+    html = logged_in_client.get("/apu").text
+    assert "$ 13.245" in html

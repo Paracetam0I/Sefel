@@ -1,233 +1,199 @@
-"""APU como receta: recursos de la Base de datos con su cantidad, y cálculo del CDU."""
-from types import SimpleNamespace
-
+"""Receta del APU (DetalleAPU): costo = suma(cantidad x costo unitario), agregar,
+cambiar y quitar recursos, CASCADE al borrar el APU y RESTRICT en el recurso."""
 import pytest
-from sqlmodel import select
+from sqlalchemy import event
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.pool import StaticPool
+from sqlmodel import Session, SQLModel, create_engine, select
 
-from app.core.calculos import costoParcial, costosApu, costosDeApus, resumirReceta
+from app.core.calculos import costoApu, costosApus, recetaApu
 from app.models.apu import APU
-from app.models.detalle_apu import DetalleApu
+from app.models.detalle_apu import DetalleAPU
 from app.models.material import CategoriaRecurso, Material
-from app.models.user import UserRole
-
-HTMX = {"HX-Request": "true"}
-
-
-@pytest.fixture
-def apu(session):
-    a = APU(code="OG-001", name="Hormigón H25", unit="m3", category="Obra gruesa")
-    session.add(a)
-    session.commit()
-    session.refresh(a)
-    return a
+from app.models.presupuesto import StatusPresupuestos
+from tests.fabricas import HTMX, agregarItem, crearApu, crearMaterial, crearPresupuesto
 
 
 @pytest.fixture
 def recursos(session):
-    """Hormigón (material), jornal (mano de obra), betonera (equipo), y uno inactivo."""
-    datos = [
-        ("MAT-HOR", "Hormigón premezclado", "m3", CategoriaRecurso.MATERIALES, 78_000, 81_000, True),
-        ("MO-JOR", "Jornal", "HH", CategoriaRecurso.MANO_DE_OBRA, 5_500, 5_700, True),
-        ("EQ-BET", "Betonera", "día", CategoriaRecurso.EQUIPOS, 18_000, 18_000, True),
-        ("MAT-VIE", "Material discontinuado", "un", CategoriaRecurso.MATERIALES, 100, 100, False),
+    return {
+        "cemento": crearMaterial(session, "Cemento", 6490),
+        "jornal": crearMaterial(session, "Jornal", 5000, CategoriaRecurso.RECURSO_HUMANO, "hh"),
+        "betonera": crearMaterial(session, "Betonera", 18000, CategoriaRecurso.MAQUINARIA_EQUIPO, "día"),
+    }
+
+
+# Cálculo
+# ==========================================
+
+def test_costo_del_apu_es_la_suma_de_su_receta(session, recursos):
+    apu = crearApu(session, receta=[(recursos["cemento"], 0.35), (recursos["jornal"], 1.5), (recursos["betonera"], 0.05)])
+    # 2.271,5 + 7.500 + 900 = 10.671,5 -> se redondea UNA vez al final: 10.672
+    assert costoApu(session, apu) == 10_672
+    assert costosApus(session) == {apu.id: 10_672}
+
+
+def test_apu_sin_receta_cuesta_cero(session):
+    apu = crearApu(session)
+    assert costoApu(session, apu) == 0
+    assert costosApus(session, [apu.id]) == {}
+
+
+def test_receta_desglosa_por_categoria(session, recursos):
+    apu = crearApu(session, receta=[(recursos["cemento"], 1), (recursos["jornal"], 1)])
+    receta = recetaApu(session, apu)
+    assert receta["total"] == 11_490
+    assert [(c["etiqueta"], c["monto"]) for c in receta["por_categoria"]] == [
+        ("Materiales", 6490), ("Recurso humano", 5000),
     ]
-    creados = {}
-    for code, name, unit, categoria, costo, real, activo in datos:
-        m = Material(code=code, name=name, unit=unit, category=categoria,
-                     unit_cost=costo, real_unit_cost=real, is_active=activo)
-        session.add(m)
-        creados[code] = m
-    session.commit()
-    for m in creados.values():
-        session.refresh(m)
-    return creados
+    assert round(sum(c["porcentaje"] for c in receta["por_categoria"])) == 100
 
 
-def agregar(client, apu, material, cantidad, unit="", headers=HTMX):
-    return client.post(
+def test_cantidades_decimales_sin_error_de_float(session):
+    material = crearMaterial(session, "Arena", 3)
+    apu = crearApu(session, receta=[(material, 0.1)])
+    otra = crearApu(session, code="APU-2", receta=[(crearMaterial(session, "Agua", 3), 0.2)])
+    # 0,1 x 3 = 0,3 y 0,2 x 3 = 0,6 -> 0 y 1 (0,5 sube); sin arrastrar 0,30000000000000004
+    assert costoApu(session, apu) == 0 and costoApu(session, otra) == 1
+
+
+# Pantalla y endpoints
+# ==========================================
+
+def test_pagina_de_receta_muestra_recursos_y_total(logged_in_client, session, recursos):
+    apu = crearApu(session, receta=[(recursos["cemento"], 2)])
+    html = logged_in_client.get(f"/apu/{apu.id}").text
+    assert "Cemento" in html and "$ 12.980" in html
+    assert 'id="receta-apu"' in html
+
+
+def test_agregar_recurso_recalcula_el_total(logged_in_client, session, recursos):
+    apu = crearApu(session)
+    respuesta = logged_in_client.post(
         f"/apu/{apu.id}/recursos",
-        data={"id_material": str(material.id), "cantidad": cantidad, "unit": unit},
-        headers=headers,
+        data={"id_material": str(recursos["jornal"].id), "cantidad": "0,5"}, headers=HTMX,
     )
-
-
-# Cálculo puro
-# ==========================================
-
-def test_costo_parcial_redondea_al_peso_sin_error_de_float():
-    assert costoParcial(1.05, 78_000) == 81_900
-    assert costoParcial(0.35, 5_500) == 1_925
-    assert costoParcial(0.1, 5) == 1            # 0,5 -> 1 (mitad hacia arriba)
-    assert costoParcial(2, 0) == 0
-
-
-def test_resumir_receta_suma_parciales_y_agrupa_por_las_cuatro_categorias():
-    def linea(cantidad, costo, real, categoria):
-        return (SimpleNamespace(cantidad=cantidad),
-                SimpleNamespace(unit_cost=costo, real_unit_cost=real, category=categoria))
-
-    resumen = resumirReceta([
-        linea(1.05, 78_000, 81_000, CategoriaRecurso.MATERIALES),
-        linea(1.5, 5_500, 5_700, CategoriaRecurso.MANO_DE_OBRA),
-        linea(0.5, 8_500, 8_900, CategoriaRecurso.MANO_DE_OBRA),
-    ])
-
-    assert resumen["unit_cost"] == 81_900 + 8_250 + 4_250
-    assert resumen["real_unit_cost"] == 85_050 + 8_550 + 4_450
-    por_categoria = {g["categoria"]: g for g in resumen["categorias"]}
-    assert list(por_categoria) == ["Materiales", "Mano de obra", "Equipos", "Herramientas"]
-    assert por_categoria["Mano de obra"]["cotizado"] == 12_500
-    assert por_categoria["Mano de obra"]["cantidad_recursos"] == 2
-    assert por_categoria["Equipos"]["cotizado"] == 0
-    # El desglose cuadra con el total
-    assert sum(g["cotizado"] for g in resumen["categorias"]) == resumen["unit_cost"]
-
-
-def test_apu_sin_recursos_cuesta_cero(session, apu):
-    assert costosApu(session, apu)["unit_cost"] == 0
-    assert costosDeApus(session, [apu.id]) == {}
-
-
-# Armar la receta
-# ==========================================
-
-def test_agregar_recursos_calcula_el_cdu(logged_in_client, session, apu, recursos):
-    agregar(logged_in_client, apu, recursos["MAT-HOR"], "1,05")       # coma decimal
-    respuesta = agregar(logged_in_client, apu, recursos["MO-JOR"], "1.5")
-
     assert respuesta.status_code == 200
-    assert "$ 90.150" in respuesta.text                  # 81.900 + 8.250
-    lineas = session.exec(select(DetalleApu).order_by(DetalleApu.id)).all()
-    assert [(l.cantidad, l.unit) for l in lineas] == [(1.05, "m3"), (1.5, "HH")]   # unidad del recurso
-
-    session.refresh(apu)
-    costos = costosApu(session, apu)
-    assert (costos["unit_cost"], costos["real_unit_cost"]) == (90_150, 85_050 + 8_550)
-    assert apu.updated_at is not None
+    assert "$ 2.500" in respuesta.text                       # fragmento de la receta
+    linea = session.exec(select(DetalleAPU)).one()
+    assert (linea.id_material, linea.cantidad) == (recursos["jornal"].id, 0.5)
 
 
-def test_el_cdu_sigue_al_precio_del_recurso(logged_in_client, session, apu, recursos):
-    agregar(logged_in_client, apu, recursos["MO-JOR"], "2")
+@pytest.mark.parametrize("cantidad", ["0", "-1", "abc", ""])
+def test_rechaza_cantidad_invalida(logged_in_client, session, recursos, cantidad):
+    apu = crearApu(session)
+    respuesta = logged_in_client.post(
+        f"/apu/{apu.id}/recursos",
+        data={"id_material": str(recursos["cemento"].id), "cantidad": cantidad}, headers=HTMX,
+    )
+    assert "La cantidad debe ser un número mayor que 0" in respuesta.text
+    assert session.exec(select(DetalleAPU)).first() is None
 
-    material = recursos["MO-JOR"]
-    material.unit_cost = 6_000
-    session.add(material)
+
+def test_no_agrega_recurso_inactivo_ni_repetido(logged_in_client, session, recursos):
+    inactivo = crearMaterial(session, "Viejo", is_active=False)
+    apu = crearApu(session, receta=[(recursos["cemento"], 1)])
+
+    r1 = logged_in_client.post(f"/apu/{apu.id}/recursos", data={"id_material": str(inactivo.id), "cantidad": "1"}, headers=HTMX)
+    r2 = logged_in_client.post(f"/apu/{apu.id}/recursos", data={"id_material": str(recursos["cemento"].id), "cantidad": "1"}, headers=HTMX)
+
+    assert "Selecciona un recurso activo" in r1.text
+    assert "ya está en la receta" in r2.text
+    assert len(session.exec(select(DetalleAPU)).all()) == 1
+
+
+def test_cambiar_cantidad_y_quitar_recurso(logged_in_client, session, recursos):
+    apu = crearApu(session, receta=[(recursos["cemento"], 1), (recursos["jornal"], 1)])
+    linea_cemento, linea_jornal = session.exec(select(DetalleAPU).order_by(DetalleAPU.id)).all()
+
+    logged_in_client.post(f"/apu/{apu.id}/recursos/{linea_cemento.id}", data={"cantidad": "3"}, headers=HTMX)
+    assert costoApu(session, apu) == 3 * 6490 + 5000
+
+    logged_in_client.post(f"/apu/{apu.id}/recursos/{linea_jornal.id}/eliminar", headers=HTMX)
+    assert costoApu(session, apu) == 3 * 6490
+
+
+def test_no_toca_lineas_de_otro_apu(logged_in_client, session, recursos):
+    propio = crearApu(session, code="A-1")
+    ajeno = crearApu(session, code="A-2", receta=[(recursos["cemento"], 1)])
+    linea = session.exec(select(DetalleAPU).where(DetalleAPU.id_apu == ajeno.id)).one()
+
+    respuesta = logged_in_client.post(f"/apu/{propio.id}/recursos/{linea.id}/eliminar", headers=HTMX)
+    assert "ya no existe" in respuesta.text
+    assert session.get(DetalleAPU, linea.id) is not None
+
+
+def test_buscador_excluye_inactivos_y_los_ya_incluidos(logged_in_client, session, recursos):
+    crearMaterial(session, "Cemento viejo", is_active=False)
+    apu = crearApu(session, receta=[(recursos["cemento"], 1)])
+    html = logged_in_client.get(f"/api/materiales/buscar?q=&apu_id={apu.id}").text
+    assert "Jornal" in html and "Betonera" in html
+    assert "Cemento" not in html
+
+
+def test_cambiar_receta_recalcula_borradores_y_respeta_aprobados(logged_in_client, session, user, recursos):
+    apu = crearApu(session, receta=[(recursos["jornal"], 1)])                 # $ 5.000
+    borrador = crearPresupuesto(session, id_usuario=user.id, code="PRE-B")
+    aprobado = crearPresupuesto(session, id_usuario=user.id, code="PRE-A", client_name="Otro")
+    agregarItem(session, borrador, apu, 2)
+    agregarItem(session, aprobado, apu, 2)
+    aprobado.status = StatusPresupuestos.APPROVED
+    session.add(aprobado)
     session.commit()
-
-    assert costosApu(session, apu)["unit_cost"] == 12_000
-
-
-@pytest.mark.parametrize(("cantidad", "mensaje"), [
-    ("0", "mayor que 0"), ("-1", "mayor que 0"), ("abc", "mayor que 0"), ("", "mayor que 0"),
-])
-def test_rechaza_cantidades_invalidas(logged_in_client, session, apu, recursos, cantidad, mensaje):
-    respuesta = agregar(logged_in_client, apu, recursos["MAT-HOR"], cantidad)
-
-    assert mensaje in respuesta.text
-    assert session.exec(select(DetalleApu)).first() is None
-
-
-def test_rechaza_recurso_inactivo(logged_in_client, session, apu, recursos):
-    respuesta = agregar(logged_in_client, apu, recursos["MAT-VIE"], "1")
-
-    assert "inactivo" in respuesta.text
-    assert session.exec(select(DetalleApu)).first() is None
-
-
-def test_un_recurso_aparece_una_vez_por_apu(logged_in_client, session, apu, recursos):
-    agregar(logged_in_client, apu, recursos["MO-JOR"], "1")
-    respuesta = agregar(logged_in_client, apu, recursos["MO-JOR"], "2")
-
-    assert "ya está en la receta" in respuesta.text
-    assert len(session.exec(select(DetalleApu)).all()) == 1
-
-
-def test_buscar_ofrece_solo_activos_que_no_estan_en_la_receta(logged_in_client, apu, recursos):
-    agregar(logged_in_client, apu, recursos["MO-JOR"], "1")
-
-    html = logged_in_client.get(f"/apu/{apu.id}/recursos/buscar").text
-
-    assert "MAT-HOR" in html and "EQ-BET" in html
-    assert "MO-JOR" not in html                           # ya está en la receta
-    assert "MAT-VIE" not in html                          # inactivo
-
-
-def test_seleccionar_recurso_inactivo_responde_404(logged_in_client, apu, recursos):
-    respuesta = logged_in_client.get(f"/apu/{apu.id}/recursos/seleccionar/{recursos['MAT-VIE'].id}")
-    assert respuesta.status_code == 404
-
-
-def test_editar_y_quitar_una_linea(logged_in_client, session, apu, recursos):
-    agregar(logged_in_client, apu, recursos["MO-JOR"], "1")
-    linea = session.exec(select(DetalleApu)).one()
 
     logged_in_client.post(
-        f"/apu/{apu.id}/recursos/{linea.id}", data={"cantidad": "3", "unit": "HH"}, headers=HTMX,
-    )
-    session.refresh(linea)
-    assert linea.cantidad == 3
-    assert costosApu(session, apu)["unit_cost"] == 16_500
-
-    logged_in_client.post(f"/apu/{apu.id}/recursos/{linea.id}/eliminar", headers=HTMX)
-    session.expire_all()
-    assert session.exec(select(DetalleApu)).first() is None
-    assert session.get(Material, recursos["MO-JOR"].id) is not None    # el recurso no se borra
-
-
-def test_no_se_edita_una_linea_de_otro_apu(logged_in_client, session, apu, recursos):
-    otro = APU(code="OTRO", name="Otro", unit="m2")
-    session.add(otro)
-    session.commit()
-    agregar(logged_in_client, apu, recursos["MO-JOR"], "1")
-    linea = session.exec(select(DetalleApu)).one()
-
-    respuesta = logged_in_client.post(
-        f"/apu/{otro.id}/recursos/{linea.id}", data={"cantidad": "9", "unit": "HH"}, headers=HTMX,
+        f"/apu/{apu.id}/recursos",
+        data={"id_material": str(recursos["cemento"].id), "cantidad": "1"}, headers=HTMX,
     )
 
-    assert "ya no está en la receta" in respuesta.text
-    session.refresh(linea)
-    assert linea.cantidad == 1
+    session.refresh(borrador)
+    session.refresh(aprobado)
+    assert borrador.total_cotizado == 2 * (5000 + 6490)
+    assert aprobado.total_cotizado == 2 * 5000
 
 
-def test_borrar_el_apu_borra_su_receta(session, apu, recursos):
-    session.add(DetalleApu(id_apu=apu.id, id_material=recursos["MO-JOR"].id, unit="HH", cantidad=1))
-    session.commit()
-
-    session.delete(apu)
-    session.commit()
-
-    assert session.exec(select(DetalleApu)).first() is None
-    assert session.exec(select(Material)).all()                       # los recursos siguen
-
-
-# Pantallas
+# Integridad en la base de datos (FK activas, como en la app)
 # ==========================================
 
-def test_pagina_de_la_receta_muestra_subtotales_por_categoria(logged_in_client, apu, recursos):
-    agregar(logged_in_client, apu, recursos["MAT-HOR"], "1.05")
-    agregar(logged_in_client, apu, recursos["MO-JOR"], "1.5")
+@pytest.fixture
+def bd_con_fk():
+    motor = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
 
-    html = logged_in_client.get(f"/apu/{apu.id}").text
+    @event.listens_for(motor, "connect")
+    def _fk(conexion, _):
+        conexion.execute("PRAGMA foreign_keys=ON")
 
-    for texto in ("Materiales", "Mano de obra", "Equipos", "Herramientas",
-                  "$ 81.900", "$ 8.250", "Costo directo unitario (CDU)", "$ 90.150"):
-        assert texto in html
-
-
-def test_listado_de_apu_muestra_el_cdu_calculado(logged_in_client, apu, recursos):
-    agregar(logged_in_client, apu, recursos["MO-JOR"], "2")
-
-    html = logged_in_client.get("/apu").text
-
-    assert "CDU cotizado" in html and "$ 11.000" in html and "$ 11.400" in html
-    assert f'href="/apu/{apu.id}"' in html
+    SQLModel.metadata.create_all(motor)
+    with Session(motor) as s:
+        yield s
+    motor.dispose()
 
 
-def test_viewer_no_puede_ver_ni_editar_recetas(logged_in_client, session, user, apu, recursos):
-    user.role = UserRole.VIEWER
-    session.add(user)
-    session.commit()
+def test_borrar_un_apu_borra_su_receta_en_cascada(bd_con_fk):
+    s = bd_con_fk
+    material = Material(code="M-1", name="Cemento", category=CategoriaRecurso.MATERIALES, unit="saco", unit_cost=1)
+    apu = APU(code="A-1", name="Radier", unit="m2")
+    s.add_all([material, apu])
+    s.commit()
+    s.add(DetalleAPU(id_apu=apu.id, id_material=material.id, cantidad=1))
+    s.commit()
 
-    assert logged_in_client.get(f"/apu/{apu.id}").status_code == 403
-    assert agregar(logged_in_client, apu, recursos["MO-JOR"], "1", headers={}).status_code == 403
+    s.delete(apu)
+    s.commit()
+    assert s.exec(select(DetalleAPU)).first() is None
+    assert s.get(Material, material.id) is not None
+
+
+def test_no_se_puede_borrar_un_recurso_usado_en_una_receta(bd_con_fk):
+    s = bd_con_fk
+    material = Material(code="M-1", name="Cemento", category=CategoriaRecurso.MATERIALES, unit="saco", unit_cost=1)
+    apu = APU(code="A-1", name="Radier", unit="m2")
+    s.add_all([material, apu])
+    s.commit()
+    s.add(DetalleAPU(id_apu=apu.id, id_material=material.id, cantidad=1))
+    s.commit()
+
+    s.expunge_all()
+    with pytest.raises(IntegrityError):
+        s.execute(Material.__table__.delete().where(Material.__table__.c.id == material.id))
+        s.commit()

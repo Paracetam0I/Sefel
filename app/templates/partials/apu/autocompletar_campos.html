@@ -1,43 +1,29 @@
+{#
+    partials/apu/autocompletar_campos.html — Ficha del APU elegido al agregar un ítem.
+    EN SIMPLE: muestra unidad y valor unitario (costo de la receta), que NO se editan;
+      la persona solo indica la cantidad. El subtotal se ve mientras escribe
+      (Alpine, `cantidad` del formulario de presupuesto_detalle.html).
+    Lo devuelve GET /api/apu/{id}/autocompletar (routers/items.py) dentro de #campos-apu.
+-#}
 <input type="hidden" name="id_apu" value="{{ apu.id }}">
 
-<p class="mb-4 text-sm text-gray-500">
-    APU seleccionado:
-    <span class="font-semibold">{{ apu.code }} · {{ apu.name }}</span>
-</p>
-
-{% if not costo.recursos %}
-<div class="mb-4 rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-700" role="alert">
-    Este APU todavía no tiene recursos, así que su costo es $ 0.
-    Agrégale recursos en su receta antes de usarlo en un presupuesto.
-</div>
-{% endif %}
-
-<div class="grid grid-cols-1 gap-5 sm:grid-cols-3">
-    <div>
-        <label for="unit" class="label">Unidad</label>
-        <input
-            id="unit"
-            name="unit"
-            type="text"
-            value="{{ datos.unit if datos else apu.unit }}"
-            maxlength="30"
-            required
-            class="field w-full"
-        >
+<div class="grid grid-cols-1 gap-5 rounded-lg border border-gray-200 bg-gray-50 p-4 sm:grid-cols-4">
+    <div class="sm:col-span-2">
+        <span class="label">APU seleccionado</span>
+        <p class="font-semibold text-sefel-black">{{ apu.code }} · {{ apu.name }}</p>
+        {% if not costo_apu %}
+        <p class="mt-1 text-sm text-red-700">Este APU no tiene receta: agrégale recursos antes de usarlo.</p>
+        {% endif %}
     </div>
-
-    {# Precios calculados con la receta del APU: no se ingresan a mano #}
     <div>
-        <p class="label">Costo cotizado unitario (CDU)</p>
-        <p class="field w-full bg-gray-50 font-bold text-sefel-black" aria-live="polite">{{ costo.unit_cost | clp }}</p>
+        <span class="label">Valor unitario</span>
+        <p class="font-semibold text-sefel-black">{{ costo_apu | clp }} / {{ apu.unit }}</p>
     </div>
-
     <div>
-        <p class="label">Costo real unitario</p>
-        <p class="field w-full bg-gray-50 text-neutral-700">{{ costo.real_unit_cost | clp }}</p>
+        <span class="label">Subtotal</span>
+        <p class="text-lg font-bold text-sefel-black"
+           x-text="'$ ' + Math.round((parseFloat(String(cantidad).replace(',', '.')) || 0) * {{ costo_apu or 0 }}).toLocaleString('es-CL')">
+            {{ costo_apu | clp }}
+        </p>
     </div>
 </div>
-<p class="mt-2 text-xs text-neutral-500">
-    El presupuesto guarda una copia de estos precios. Si después cambia un recurso,
-    usa «Actualizar precio» en el ítem.
-</p>

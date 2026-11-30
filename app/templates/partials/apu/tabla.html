@@ -1,11 +1,19 @@
+{#
+    partials/apu/tabla.html — Tarjetas de resumen + tabla de APU + paginación.
+    EN SIMPLE: la parte de la página de APU que se redibuja al filtrar, paginar,
+      editar o activar/desactivar (sin recargar toda la página).
+    TÉCNICO: `costos` = {id_apu: costo de la receta}; `recursos` = {id_apu: n.º de recursos}.
+      Interruptor -> hx-post /apu/{id}/estado; editar -> hx-get al modal;
+      receta -> /apu/{id}. `resaltar_id` marca la fila recién editada.
+-#}
 
 {% from "partials/ui.html" import icono, paginacion, interruptor, stat_card %}
 
 <section class="mt-8 grid grid-cols-2 gap-5 lg:grid-cols-4" aria-label="Resumen">
     {{ stat_card("APU registrados", resumen.registrados, resumen.registrados_detalle) }}
     {{ stat_card("Activos", resumen.activos, resumen.activos_detalle) }}
-    {{ stat_card("Inactivos", resumen.inactivos, resumen.inactivos_detalle) }}
-    {{ stat_card("Precios actualizados", resumen.actualizados, resumen.actualizados_detalle) }}
+    {{ stat_card("Sin receta", resumen.sin_receta, resumen.sin_receta_detalle) }}
+    {{ stat_card("Actualizados", resumen.actualizados, resumen.actualizados_detalle) }}
 </section>
 
 <div class="overflow-x-auto">
@@ -17,8 +25,7 @@
                 <th class="th">Categoría</th>
                 <th class="th">Unidad</th>
                 <th class="th text-right">Recursos</th>
-                <th class="th text-right">CDU cotizado</th>
-                <th class="th text-right">CDU real</th>
+                <th class="th text-right">Costo unitario</th>
                 <th class="th">Actualizado</th>
                 <th class="th">Estado</th>
                 <th class="th text-right">Acciones</th>
@@ -27,43 +34,22 @@
 
         <tbody class="divide-y divide-gray-100">
             {% for apu in apus %}
-            {# CDU = suma de cantidad × precio de los recursos de la receta #}
-            {% set costo = costos.get(apu.id, costo_vacio) %}
+            {% set n_recursos = recursos.get(apu.id, 0) %}
             <tr id="apu-{{ apu.id }}" class="{{ '' if apu.is_active else 'opacity-55' }} {{ 'fila-nueva' if apu.id == resaltar_id else '' }} hover:bg-gray-50/70">
-                <td class="td whitespace-nowrap text-neutral-500">
-                    {{ apu.code }}
-                </td>
-
+                <td class="td whitespace-nowrap text-neutral-500">{{ apu.code }}</td>
                 <td class="td font-bold text-sefel-black">
-                    <a href="/apu/{{ apu.id }}" class="hover:text-sefel-red hover:underline" title="Ver receta del APU">{{ apu.name }}</a>
+                    <a href="/apu/{{ apu.id }}" class="hover:text-sefel-red hover:underline">{{ apu.name }}</a>
                 </td>
-
-                <td class="td text-neutral-700">
-                    {{ apu.category or "—" }}
+                <td class="td text-neutral-700">{{ apu.category or "—" }}</td>
+                <td class="td text-neutral-500">{{ apu.unit }}</td>
+                <td class="td text-right {{ 'text-red-700' if not n_recursos else 'text-neutral-500' }}"
+                    {% if not n_recursos %}title="Sin recursos: agrega la receta"{% endif %}>
+                    {{ n_recursos }}
                 </td>
-
-                <td class="td text-neutral-500">
-                    {{ apu.unit }}
-                </td>
-
-                <td class="td whitespace-nowrap text-right {{ 'text-neutral-500' if costo.recursos else 'text-red-700' }}"
-                    {% if not costo.recursos %}title="Sin recursos: agrégalos en la receta"{% endif %}>
-                    {{ costo.recursos }}
-                </td>
-
                 <td class="td whitespace-nowrap text-right font-bold text-sefel-black">
-                    {{ costo.unit_cost | clp }}
+                    {{ costos.get(apu.id, 0) | clp }}
                 </td>
-
-                <td class="td whitespace-nowrap text-right {{ 'text-red-700' if costo.real_unit_cost > costo.unit_cost else 'text-neutral-700' }}"
-                    {% if costo.real_unit_cost > costo.unit_cost %}title="El costo real supera al cotizado"{% endif %}>
-                    {{ costo.real_unit_cost | clp }}
-                </td>
-
-                <td class="td text-neutral-500">
-                    {{ (apu.updated_at or apu.created_at).strftime("%d/%m/%Y") }}
-                </td>
-
+                <td class="td text-neutral-500">{{ (apu.updated_at or apu.created_at) | fecha }}</td>
                 <td class="td">
                     <form method="post" action="/apu/{{ apu.id }}/estado"
                           hx-post="/apu/{{ apu.id }}/estado"
@@ -73,7 +59,6 @@
                         <input type="hidden" name="categoria" value="{{ categoria }}">
                         <input type="hidden" name="estado" value="{{ estado }}">
                         <input type="hidden" name="pagina" value="{{ pagina }}">
-
                         {{ interruptor(
                             "activo",
                             apu.is_active,
@@ -82,16 +67,11 @@
                         ) }}
                     </form>
                 </td>
-
                 <td class="td">
-                    <div class="flex justify-end gap-3 text-neutral-500">
-                        <a
-                            href="/apu/{{ apu.id }}"
-                            class="hover:text-sefel-red"
-                            aria-label="Receta del APU {{ apu.code }}"
-                            title="Receta (recursos)"
-                        >
-                            {{ icono("ver", "size-[18px]") }}
+                    <div class="flex items-center justify-end gap-3 text-neutral-500">
+                        <a href="/apu/{{ apu.id }}" class="hover:text-sefel-red"
+                           aria-label="Receta del APU {{ apu.code }}" title="Receta (recursos)">
+                            {{ icono("receta", "size-[18px]") }}
                         </a>
                         <a
                             href="/apu/{{ apu.id }}/editar"
@@ -101,17 +81,16 @@
                             @click="$dispatch('abrir-modal-apu')"
                             class="hover:text-sefel-red"
                             aria-label="Editar APU {{ apu.code }}"
-                            title="Editar APU"
+                            title="Editar datos generales"
                         >
                             {{ icono("editar", "size-[18px]") }}
                         </a>
                     </div>
                 </td>
             </tr>
-
             {% else %}
             <tr>
-                <td colspan="10" class="td py-10 text-center text-neutral-500">
+                <td colspan="9" class="td py-10 text-center text-neutral-500">
                     {% if q or categoria or estado %}
                         No se encontraron APU con los filtros seleccionados.
                     {% else %}
