@@ -59,6 +59,10 @@ MENSAJE_CANTIDAD = (
 
 
 def _esHtmx(request: Request) -> bool:
+    """¿La petición viene de HTMX? (cabecera HX-Request: true).
+
+    En simple: decide si se responde solo un trozo de página (fragmento) o la página completa.
+    """
     return request.headers.get("HX-Request") == "true"
 
 
@@ -76,6 +80,11 @@ def _usoEnPresupuestos(session: Session, apu: APU) -> dict:
 
 
 def _contexto(session: Session, usuario, apu: APU, error: str | None = None) -> dict:
+    """Datos que necesita la vista de asignación de recursos de un APU.
+
+    - asignacion: líneas, costo total y desglose por categoría (calculos.asignacionApu).
+    - uso: cuántos presupuestos usan este APU (borradores y congelados), para advertir.
+    """
     return {
         "usuario": usuario,
         "apu": apu,
@@ -112,6 +121,7 @@ def _despuesDeCambiar(request: Request, usuario, session: Session, apu: APU, men
 
 
 def _error(request: Request, usuario, session: Session, apu: APU, mensaje: str):
+    """Muestra un error: con HTMX redibuja el panel con el mensaje; sin HTMX, aviso flash + redirección."""
     if _esHtmx(request):
         return _renderAsignacion(request, usuario, session, apu, error=mensaje)
     flash(request, mensaje, "error")
@@ -128,6 +138,10 @@ def mostrarAsignacion(
     usuario: CurrentUser,
     session: Session = Depends(getSession),
 ):
+    """GET /apu/{id}: página de la Asignación de Materiales y Recursos de un APU.
+
+    En simple: muestra qué recursos lleva el APU, cuánto de cada uno y cuánto cuesta en total.
+    """
     apu = session.get(APU, apu_id)
     if apu is None:
         flash(request, "El APU solicitado no existe.", "error")
@@ -186,6 +200,12 @@ def agregarRecurso(
     cantidad: str = Form(""),
     session: Session = Depends(getSession),
 ):
+    """POST /apu/{id}/recursos: agrega un recurso de la Base de Datos a la asignación del APU.
+
+    Flujo: validar recurso y cantidad -> crear DetalleAPU -> recalcular los presupuestos
+    En elaboración que usan este APU (recalcularBorradoresConApus) -> commit -> redibujar.
+    Los presupuestos aprobados no cambian: sus precios están congelados.
+    """
     apu = session.get(APU, apu_id)
     if apu is None:
         flash(request, "El APU solicitado no existe.", "error")
@@ -250,6 +270,9 @@ def crearYAgregarRecurso(
         return RedirectResponse("/apu", status_code=303)
 
     def errorEnPopup(mensaje: str):
+        """Error dentro del pop-up «Nuevo recurso»: con HX-Retarget el mensaje cae en #error-recurso-nuevo
+        (dentro del pop-up) en lugar de reemplazar todo el panel.
+        """
         if not _esHtmx(request):
             return _error(request, usuario, session, apu, mensaje)
         respuesta = HTMLResponse(
@@ -298,6 +321,10 @@ def cambiarCantidad(
     cantidad: str = Form(""),
     session: Session = Depends(getSession),
 ):
+    """POST /apu/{id}/recursos/{detalle_id}: cambia la cantidad de un recurso de la asignación.
+
+    Como cambia el costo del APU, recalcula los presupuestos En elaboración que lo usan.
+    """
     apu = session.get(APU, apu_id)
     if apu is None:
         flash(request, "El APU solicitado no existe.", "error")
@@ -324,6 +351,10 @@ def quitarRecurso(
     usuario: CurrentUser,
     session: Session = Depends(getSession),
 ):
+    """POST /apu/{id}/recursos/{detalle_id}/eliminar: quita un recurso de la asignación del APU.
+
+    También recalcula los presupuestos En elaboración que usan el APU.
+    """
     apu = session.get(APU, apu_id)
     if apu is None:
         flash(request, "El APU solicitado no existe.", "error")

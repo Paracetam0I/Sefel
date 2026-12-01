@@ -53,6 +53,10 @@ def ahora() -> datetime:
 
 
 def _conZona(fecha: datetime) -> datetime:
+    """Le pone zona UTC a una fecha que viene sin zona (SQLite no guarda la zona).
+
+    Sin esto, comparar con ahora() (que sí tiene zona) lanzaría TypeError.
+    """
     # SQLite devuelve datetimes sin zona; se guardan siempre en UTC
     return fecha if fecha.tzinfo else fecha.replace(tzinfo=timezone.utc)
 

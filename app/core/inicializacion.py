@@ -58,6 +58,7 @@ class BaseDatosFaltante(RuntimeError):
     """La base de datos existía en esta ruta y ya no está."""
 
     def __init__(self, ruta: Path) -> None:
+        """Arma el mensaje que verá el usuario: la base ya existió en este PC y ahora falta."""
         self.ruta = ruta
         super().__init__(
             f"No se encontró la base de datos en {ruta}. "

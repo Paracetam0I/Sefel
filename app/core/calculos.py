@@ -55,6 +55,10 @@ def _redondear(valor: Decimal) -> int:
 
 
 def _decimal(valor: int | float | Decimal) -> Decimal:
+    """Convierte a Decimal pasando por str() para no arrastrar el error del float.
+
+    Ej.: Decimal(0.1) = 0.1000000000000000055...; Decimal(str(0.1)) = 0.1 exacto.
+    """
     # str() evita arrastrar el error binario del float (0.1 -> 0.1000000000000000055...)
     return valor if isinstance(valor, Decimal) else Decimal(str(valor))
 

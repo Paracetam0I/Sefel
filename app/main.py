@@ -132,6 +132,7 @@ app.include_router(dashboard.router)
 # Test de sesión 
 @app.get("/protegido")
 def rutaProtegida(request: Request, user: CurrentUser):
+    """Ruta de PRUEBA: confirma que la sesión funciona (devuelve el usuario). Se eliminará."""
     return {"hola": user.username}
 
 @app.get("/prueba/solo-admin")
@@ -143,6 +144,7 @@ def rutaSoloAdmin(
     
     user: Annotated[User, Depends(requireRoles(UserRole.ADMIN))], 
 ):
+    """Ruta de PRUEBA: solo ADMIN (ejemplo de requireRoles). Se eliminará."""
     return {"hola": user.username, "rol": user.role.value}
 
 
@@ -151,10 +153,12 @@ def rutaSoloAdmin(
     dependencies=[Depends(requireRoles(UserRole.ADMIN, UserRole.BUDGETS))],
 )
 def rutaPresupuestos():
+    """Ruta de PRUEBA: solo roles de presupuestos. Se eliminará."""
     return {"ok": "puedes ver presupuestos"}
 
 @app.on_event("startup")
 async def registrarInicio():
+    """Al arrancar el servidor deja una línea en el log (sirve para saber cuándo se inició)."""
     logger.info("Aplicacion FUNCIONANDOOOOOOOOOOOOO")
 
 
@@ -228,6 +232,7 @@ def index(request: Request, usuario: CurrentUser):
     dependencies=[Depends(getCurrentUser)],
 ) #este endpoint es para probar que la sesión funciona, y que el usuario está logueado. Si no lo está, devuelve un 401
 def saludo():
+    """Ruta de PRUEBA de HTMX: devuelve un fragmento de HTML. Se eliminará."""
     return (
         "<p class='text-green-700 font-semibold'>"
         "¡Respuesta desde FastAPI con HTMX!</p>"
@@ -352,6 +357,12 @@ def procesarLogin(
 # al servidor. CurrentUser renueva la marca de actividad (o responde 401 si venció).
 @app.post("/api/sesion/actividad", status_code=204)
 def registrarActividad(usuario: CurrentUser):
+    """POST /api/sesion/actividad: «sigo aquí».
+
+    En simple: mientras la persona mueve el mouse o escribe, base.html avisa al servidor
+    para que no se cierre la sesión por inactividad.
+    Técnico: CurrentUser ya renovó la marca de actividad de la cookie; responde 204 (sin contenido).
+    """
     return Response(status_code=204)
 
 

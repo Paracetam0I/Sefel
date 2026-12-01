@@ -65,10 +65,12 @@ MENSAJE_CANTIDAD = "La cantidad debe ser un número mayor que 0 (acepta decimale
 # ==========================================
 
 def _detalleUrl(presupuesto_id: int) -> str:
+    """URL de la página de ítems (APU) de un presupuesto."""
     return f"/presupuestos/{presupuesto_id}/items"
 
 
 def _mensajeNoEditable(presupuesto: Presupuesto) -> str:
+    """Mensaje cuando se intenta tocar ítems de un presupuesto ya aprobado (RN-06: precios congelados)."""
     return (
         f"El presupuesto está {presupuesto.etiqueta_estado}: sus ítems y precios "
         "están congelados. Registra el avance en Seguimiento."
@@ -86,6 +88,10 @@ def _itemsDelPresupuesto(session: Session, presupuesto: Presupuesto) -> list:
 
 
 def _esHtmx(request: Request) -> bool:
+    """¿La petición viene de HTMX? (cabecera HX-Request: true).
+
+    En simple: decide si se responde solo un trozo de página (fragmento) o la página completa.
+    """
     return request.headers.get("HX-Request") == "true"
 
 

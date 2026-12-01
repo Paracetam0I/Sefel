@@ -72,6 +72,10 @@ NOMBRES_CAMPOS = {
 # ==========================================
 
 def _esHtmx(request: Request) -> bool:
+    """¿La petición viene de HTMX? (cabecera HX-Request: true).
+
+    En simple: decide si se responde solo un trozo de página (fragmento) o la página completa.
+    """
     return request.headers.get("HX-Request") == "true"
 
 
@@ -342,6 +346,10 @@ def mostrarEdicion(
     usuario: CurrentUser,
     session: Session = Depends(getSession),
 ):
+    """GET /base-datos/{id}/editar: formulario de edición de un recurso.
+
+    Código, nombre y categoría quedan bloqueados; se editan unidad, costo y descripción.
+    """
     material = session.get(Material, material_id)
     if material is None:
         flash(request, "El recurso solicitado no existe.", "error")

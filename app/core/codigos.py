@@ -43,21 +43,35 @@ def _siguiente(codigos: list[str], prefijo: str, digitos: int) -> str:
 
 
 def _codigosConPrefijo(session: Session, modelo, prefijo: str) -> list[str]:
+    """Todos los códigos guardados que empiezan con «PREFIJO-» (p. ej. MAT-...).
+
+    _siguiente() los recorre para encontrar el número más alto y sumarle 1.
+    """
     return list(session.exec(
         select(modelo.code).where(modelo.code.startswith(f"{prefijo}-"))
     ).all())
 
 
 def siguienteCodigoMaterial(session: Session, categoria: CategoriaRecurso | str) -> str:
+    """Próximo código de recurso según su categoría (MAT-0005, RH-0003, MAQ-0002...).
+
+    En simple: cada categoría lleva su propio contador.
+    """
     prefijo = PREFIJOS_CATEGORIA[getattr(categoria, "value", categoria)]
     return _siguiente(_codigosConPrefijo(session, Material, prefijo), prefijo, DIGITOS_MATERIAL)
 
 
 def siguienteCodigoApu(session: Session) -> str:
+    """Próximo código de APU automático (se usa si el usuario no escribe uno)."""
     return _siguiente(_codigosConPrefijo(session, APU, PREFIJO_APU), PREFIJO_APU, DIGITOS_APU)
 
 
 def siguienteCodigoPresupuesto(session: Session, hoy: date | None = None) -> str:
+    """Próximo código de presupuesto del año: PRE-2026-001, PRE-2026-002...
+
+    El contador vuelve a 001 cada año porque el año es parte del prefijo.
+    `hoy` se puede pasar en los tests para simular otra fecha.
+    """
     prefijo = f"{PREFIJO_PRESUPUESTO}-{(hoy or date.today()).year}"
     return _siguiente(
         _codigosConPrefijo(session, Presupuesto, prefijo), prefijo, DIGITOS_PRESUPUESTO,

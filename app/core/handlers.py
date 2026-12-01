@@ -50,6 +50,12 @@ def registerAuthHandlers(app: FastAPI, templates: Jinja2Templates) -> None:
 
     @app.exception_handler(LoginRequired)
     async def _on_login_required(request: Request, exc: LoginRequired):
+        """Sin sesión válida -> llevar al login, con la forma adecuada al tipo de petición.
+
+        - HTMX: 401 + HX-Redirect (HTMX carga el login como página completa).
+        - API (/api/...): 401 en JSON.
+        - Navegación normal: redirección 303 a /login (con ?motivo=inactividad si venció).
+        """
         por_inactividad = exc.motivo == MOTIVO_INACTIVIDAD
         login_url = (
             f"{LOGIN_URL}?motivo={MOTIVO_INACTIVIDAD}" if por_inactividad else LOGIN_URL
@@ -76,6 +82,10 @@ def registerAuthHandlers(app: FastAPI, templates: Jinja2Templates) -> None:
 
     @app.exception_handler(RoleForbidden)
     async def _on_role_forbidden(request: Request, exc: RoleForbidden):
+        """Hay sesión pero el rol no alcanza -> 403.
+
+        HTMX y API reciben JSON (no pueden mostrar una página); la navegación normal ve errors/403.html.
+        """
         # HTMX y API no pueden mostrar una página completa: responden 403 en JSON
         if esHtmx(request) or esApi(request):
             return JSONResponse({"detail": "Sin permiso"}, status_code=403)

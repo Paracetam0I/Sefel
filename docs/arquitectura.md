@@ -4,6 +4,7 @@ Esta guía explica **dónde está cada cosa**, **qué archivos trabajan juntos**
 
 - Instalar, arrancar y ver datos de prueba: [`README.md`](../README.md).
 - Protección de cada ruta: [`docs/rutas.md`](rutas.md).
+- Para preparar una presentación o defensa: [`docs/guia-estudio.md`](guia-estudio.md).
 
 > El proyecto sigue en desarrollo. Si cambias una ruta, una plantilla o un modelo, revisa la [lista de mantenimiento](#9-cómo-mantener-esta-guía) al final.
 
@@ -272,11 +273,10 @@ Encontrado al revisar el código el 26/11/2026:
 
 | Tema | Detalle | Archivo |
 |---|---|---|
-| ⚠️ Plantilla que falta | `_renderFormulario` usa `presupuesto/formulario.html` cuando la petición **no** es HTMX, pero ese archivo no existe. Abrir `/presupuestos/nuevo` o `/presupuestos/{id}/editar` recargando la página o en otra pestaña da error 500. Los tests solo prueban la versión HTMX. Solución sugerida: crear `templates/presupuesto/formulario.html` igual a `apu/formulario.html` (que extienda `base.html` e incluya el partial) | `routers/presupuestos.py:252` |
 | Plantilla sin uso aparente | Ningún router renderiza `admin-panel/form.html`. El formulario de usuarios vive en `list.html` (`?nuevo=1`) | `templates/admin-panel/form.html` |
 | Rutas de prueba | `/protegido`, `/prueba/solo-admin`, `/prueba/presupuestos` y `/api/saludo` se eliminarán más adelante | `app/main.py` |
 | Redirección después del login | Siempre va a `/dashboard`. Hay un comentario para usar `next_url` | `app/main.py` |
-| APU repetido en un presupuesto | La restricción única está comentada: hoy un APU puede repetirse en el mismo presupuesto | `models/detalle_presupuesto.py` |
+| APU repetido en un presupuesto | No hay restricción única (`id_presupuesto`, `id_apu`): hoy un APU puede repetirse en el mismo presupuesto | `models/detalle_presupuesto.py` |
 | Codificación de `requirements.txt` | El archivo está en UTF-16, no en UTF-8. `pip` lo lee, pero algunas herramientas no | `requirements.txt` |
 
 ---

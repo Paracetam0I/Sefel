@@ -74,6 +74,7 @@ def etiquetaCategoria(categoria) -> str:
 
 
 def _validarNombre(valor: str) -> str:
+    """Nombre del recurso: obligatorio; admite puntuación porque suele llevar medidas."""
     valor = (valor or "").strip()
     if not valor:
         raise ErrorValidacion("El nombre es obligatorio y no puede estar vacío.")
@@ -82,6 +83,7 @@ def _validarNombre(valor: str) -> str:
 
 
 def _validarUnidad(valor: str) -> str:
+    """Unidad obligatoria (kg, m3, hh, día...)."""
     valor = (valor or "").strip()
     if not valor:
         raise ErrorValidacion("La unidad es obligatoria y no puede estar vacía.")
@@ -89,6 +91,7 @@ def _validarUnidad(valor: str) -> str:
 
 
 def _limpiarDescripcion(valor: str | None) -> str | None:
+    """Descripción opcional: vacía -> None (NULL en la BD)."""
     return (valor or "").strip() or None
 
 
@@ -103,16 +106,19 @@ class MaterialValidacion(SQLModel):
     @field_validator("name")
     @classmethod
     def validar_nombre(cls, valor: str) -> str:
+        """Ver _validarNombre."""
         return _validarNombre(valor)
 
     @field_validator("unit")
     @classmethod
     def validar_unidad(cls, valor: str) -> str:
+        """Ver _validarUnidad."""
         return _validarUnidad(valor)
 
     @field_validator("description")
     @classmethod
     def limpiar_descripcion(cls, valor: str | None) -> str | None:
+        """Ver _limpiarDescripcion."""
         return _limpiarDescripcion(valor)
 
 
@@ -125,11 +131,13 @@ class MaterialEdicionValidacion(SQLModel):
     @field_validator("unit")
     @classmethod
     def validar_unidad(cls, valor: str) -> str:
+        """Ver _validarUnidad."""
         return _validarUnidad(valor)
 
     @field_validator("description")
     @classmethod
     def limpiar_descripcion(cls, valor: str | None) -> str | None:
+        """Ver _limpiarDescripcion."""
         return _limpiarDescripcion(valor)
 
 
@@ -188,4 +196,5 @@ class Material(SQLModel, table=True):
 
     @property
     def categoria_etiqueta(self) -> str:
+        """Nombre legible de la categoría (MATERIAL -> «Materiales»)."""
         return etiquetaCategoria(self.category)

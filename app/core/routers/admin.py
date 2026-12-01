@@ -158,6 +158,7 @@ def _renderLista(
 
 
 def _buscar(session: Session, user_id: int) -> User | None:
+    """Usuario por id, o None si no existe."""
     return session.get(User, user_id)
 
 
@@ -191,6 +192,7 @@ def listar(
 # Enlace antiguo del formulario de creación
 @router.get("/new")
 def form_crear(admin: AdminUser):
+    """GET /admin/users/new: ruta antigua; redirige al listado con el formulario de creación abierto (?nuevo=1)."""
     return RedirectResponse(f"{LISTA_URL}?nuevo=1", status_code=303)
 
 
@@ -218,6 +220,7 @@ def crear(
 
     # Función interna: vuelve a mostrar el formulario con lo escrito + el error
     def rechazar(mensaje: str):
+        """Vuelve a mostrar el formulario de creación con el error y lo escrito (400)."""
         return _renderLista(request, admin, session, modo="crear", form=form, error=mensaje, status_code=400)
 
     if not (username and email and full_name):
@@ -274,6 +277,7 @@ def actualizar(
     form = {"username": usuario.username, "email": email, "full_name": full_name, "role": role.value, "is_active": activo}
 
     def rechazar(mensaje: str):
+        """Vuelve a mostrar el formulario de edición con el error y lo escrito (400)."""
         return _renderLista(request, admin, session, editando=usuario, modo="editar", form=form, error=mensaje, status_code=400)
 
     if not (email and full_name):
