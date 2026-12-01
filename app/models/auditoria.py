@@ -20,6 +20,7 @@ from sqlmodel import Field, SQLModel
 
 
 class AccionAuditoria(str, Enum):
+    """Tipo de evento que se anota en la auditoría de cuentas."""
     BLOQUEO = "BLOQUEO"                    # cuenta desactivada por intentos fallidos
     BLOQUEO_TEMPORAL = "BLOQUEO_TEMPORAL"  # único ADMIN activo: bloqueo corto
     REACTIVACION = "REACTIVACION"          # un ADMIN reactivó la cuenta

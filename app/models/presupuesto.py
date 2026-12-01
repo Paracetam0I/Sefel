@@ -222,6 +222,7 @@ class Presupuesto(SQLModel, table=True):
 
     @property
     def etiqueta_estado(self) -> str:
+        """Estado legible: DRAFT -> «En elaboración», APPROVED -> «Aprobado»..."""
         return etiquetaEstado(self.status)
 
     @property
@@ -231,10 +232,15 @@ class Presupuesto(SQLModel, table=True):
 
     @property
     def tiene_seguimiento(self) -> bool:
+        """True si aparece en Seguimiento: Aprobado, En ejecución o Terminado.
+
+        En elaboración no: sus precios aún cambian, no hay estimado fijo contra el cual comparar.
+        """
         return self.status in ESTADOS_SEGUIMIENTO
 
     @property
     def transiciones(self) -> tuple:
+        """Estados a los que se puede pasar desde el actual (ver TRANSICIONES)."""
         return TRANSICIONES.get(self.status, ())
 
     @property
@@ -262,11 +268,13 @@ class _FechasValidacion(BaseModel):
     @field_validator("start_date")
     @classmethod
     def _inicio(cls, v: datetime | None, info: ValidationInfo) -> datetime:
+        """Fecha de inicio opcional; si viene, debe estar en el rango permitido."""
         return validarFechaInicio(v, _previa(info, "start_date"))
 
     @field_validator("end_date")
     @classmethod
     def _termino(cls, v: datetime | None, info: ValidationInfo) -> datetime:
+        """Fecha de término opcional; si viene, no puede ser anterior a la de inicio."""
         # info.data tiene los campos ya validados (start_date va antes)
         return validarFechaTermino(
             v, info.data.get("start_date"), _previa(info, "end_date"),
@@ -285,6 +293,7 @@ class PresupuestoValidacion(_FechasValidacion):
     @field_validator("description")
     @classmethod
     def _nombre(cls, v: str) -> str:
+        """Nombre (description) obligatorio y con caracteres permitidos."""
         if not v.strip():
             raise ValueError("campo vacío")
         return validarTexto(v, "El nombre", puntuacion=True)
@@ -311,6 +320,7 @@ class PorcentajesValidacion(BaseModel):
     @field_validator("pct_gastos_generales", "pct_iva", "pct_utilidad", mode="before")
     @classmethod
     def _porcentajeVacioEsCero(cls, v):
+        """Porcentajes: acepta coma decimal («19,5») y trata el campo vacío como 0."""
         # Acepta coma decimal ("19,5") y trata los campos vacíos como 0
         if isinstance(v, str):
             v = v.strip().replace(",", ".")
@@ -320,6 +330,7 @@ class PorcentajesValidacion(BaseModel):
     @field_validator("costo_neto", mode="before")
     @classmethod
     def _montoVacioEsCero(cls, v):
+        """Neto fijo (precio acordado): vacío = 0 = «calcularlo automáticamente»."""
         if isinstance(v, str):
             return v.strip() or 0
         return 0 if v is None else v

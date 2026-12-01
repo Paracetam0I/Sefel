@@ -80,6 +80,10 @@ NOMBRES_CAMPOS = {
 # ==========================================
 
 def _esHtmx(request: Request) -> bool:
+    """¿La petición viene de HTMX? (cabecera HX-Request: true).
+
+    En simple: decide si se responde solo un trozo de página (fragmento) o la página completa.
+    """
     return request.headers.get("HX-Request") == "true"
 
 

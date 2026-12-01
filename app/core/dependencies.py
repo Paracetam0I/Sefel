@@ -51,6 +51,7 @@ class LoginRequired(Exception):
     """Se lanza cuando una ruta necesita sesión válida y no la tiene."""
 
     def __init__(self, request: Request, motivo: str | None = None) -> None:
+        """Guarda la petición y el motivo (p. ej. 'inactividad') para que el handler arme la redirección al login."""
         self.request = request
         self.motivo = motivo
         
@@ -58,6 +59,7 @@ class RoleForbidden(Exception):
     """Hay sesión válida, pero el rol del usuario no alcanza para esta ruta."""
 
     def __init__(self, request: Request, user: User) -> None:
+        """Guarda la petición y el usuario (la página 403 muestra su nombre y rol)."""
         self.request = request
         self.user = user
 
@@ -136,6 +138,10 @@ def requireRoles(*roles: UserRole):
     allowed = set(roles)
 
     def checkRole(request: Request, user: CurrentUser) -> User:
+        """La dependencia real que ejecuta FastAPI: exige login (CurrentUser) y que el rol esté en `allowed`.
+
+        Si el rol no está permitido lanza RoleForbidden -> handlers.py responde 403.
+        """
         if user.role not in allowed:
             raise RoleForbidden(request, user)
         return user

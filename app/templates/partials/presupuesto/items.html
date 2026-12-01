@@ -55,7 +55,8 @@
 
         <form method="post" action="{{ base_url }}" hx-post="{{ base_url }}"
               class="mt-4 space-y-5"
-              x-data="{ cantidad: {{ (datos.cantidad if datos else '1') | tojson | forceescape }} }">
+              x-data="{ cantidad: {{ (datos.cantidad if datos else '1') | tojson | forceescape }},
+                        apuSel: {{ apu.id if apu else 'null' }} }">
 
             {# 1) Buscador de APU #}
             <div>
@@ -67,7 +68,7 @@
                        hx-get="/api/apu/buscar"
                        hx-trigger="input changed delay:300ms, search, focus once"
                        hx-target="#resultados-apu" hx-swap="innerHTML">
-                <p class="mt-1 text-xs text-neutral-500">Al hacer clic en un resultado, el APU queda seleccionado abajo con su unidad y su costo.</p>
+                <p class="mt-1 text-xs text-neutral-500">Al hacer clic en un resultado, queda marcado en la lista y su ficha aparece abajo con su unidad y su costo.</p>
                 <div id="resultados-apu" class="mt-2"></div>
             </div>
 

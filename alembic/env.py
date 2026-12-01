@@ -1,3 +1,21 @@
+"""
+alembic/env.py — Configuración con la que Alembic aplica las migraciones.
+
+EN SIMPLE
+    Las migraciones son los "planos de remodelación" de la base de datos: cada
+    archivo de alembic/versions/ agrega o cambia tablas o columnas sin borrar los
+    datos. Este archivo le dice a Alembic a qué base conectarse y qué tablas
+    existen en el código, para poder aplicar esos planos en orden.
+
+TÉCNICO
+    - Usa el mismo `engine` de la app (app/core/db.py): misma ruta de sefel.db.
+    - target_metadata = SQLModel.metadata: por eso se importan los modelos
+      (así `alembic revision --autogenerate` compara modelos vs. base real).
+    - render_as_batch=True: SQLite no soporta ALTER TABLE completo; Alembic
+      copia la tabla, la recrea con el cambio y copia los datos de vuelta.
+    - La tabla alembic_version guarda en qué migración está la base; "upgrade
+      head" aplica las que falten. La llama app/core/inicializacion.py al arrancar.
+"""
 from logging.config import fileConfig
 
 from alembic import context
@@ -59,6 +77,7 @@ def run_migrations_offline() -> None:
 
 
 def run_migrations_online() -> None:
+    """Aplica las migraciones conectándose a la base real (el modo que usa la app)."""
     connectable = engine
 
     with connectable.connect() as connection:

@@ -58,10 +58,15 @@ VALOR_REAL_MAXIMO = 100_000_000_000   # 100 mil millones: evita errores de tipeo
 
 
 def _esHtmx(request: Request) -> bool:
+    """¿La petición viene de HTMX? (cabecera HX-Request: true).
+
+    En simple: decide si se responde solo un trozo de página (fragmento) o la página completa.
+    """
     return request.headers.get("HX-Request") == "true"
 
 
 def _totales(presupuestos: list[Presupuesto]) -> dict:
+    """Suma de los presupuestos visibles en la lista: valor de los APU, valor real y saldo."""
     valor_apu = sum(p.total_cotizado for p in presupuestos)
     valor_real = sum(p.total_real for p in presupuestos)
     return {
@@ -117,6 +122,12 @@ def listar(
 
 
 def _contextoDetalle(session: Session, usuario, presupuesto: Presupuesto) -> dict:
+    """Datos de la vista de seguimiento de un presupuesto.
+
+    - lineas: cada ítem con estimado, real, diferencia y avance (calculos.lineasSeguimiento).
+    - categorias: los mismos totales agrupados por categoría de APU.
+    - costos: resumen del presupuesto completo (calculos.resumenCostos).
+    """
     return {
         "usuario": usuario,
         "presupuesto": presupuesto,
@@ -134,6 +145,11 @@ def mostrarDetalle(
     usuario: CurrentUser,
     session: Session = Depends(getSession),
 ):
+    """GET /seguimiento/{id}: seguimiento ítem por ítem de un presupuesto.
+
+    En simple: por cada APU se ve lo presupuestado, lo gastado y la diferencia.
+    Si el presupuesto sigue En elaboración no hay nada que seguir: se redirige a su detalle.
+    """
     presupuesto = session.get(Presupuesto, presupuesto_id)
     if presupuesto is None:
         flash(request, "El presupuesto solicitado no existe.", "error")

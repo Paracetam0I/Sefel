@@ -4,6 +4,8 @@ Herramienta de escritorio de **SEFEL Ingeniería & Construcción** para mantener
 
 **Stack:** FastAPI · SQLModel/SQLAlchemy · Alembic · SQLite · Jinja2 + HTMX + Alpine.js · Tailwind CSS · ReportLab · pywebview (ventana de escritorio).
 
+**Para estudiar o presentar el proyecto:** [`docs/guia-estudio.md`](docs/guia-estudio.md) (recorrido de la demo, fórmulas y preguntas frecuentes). Mapa de archivos: [`docs/arquitectura.md`](docs/arquitectura.md).
+
 ---
 
 ## Índice

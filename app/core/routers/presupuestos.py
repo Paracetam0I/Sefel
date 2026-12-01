@@ -85,6 +85,10 @@ LISTA_URL = "/presupuestos"
 # ==========================================
 
 def _esHtmx(request: Request) -> bool:
+    """¿La petición viene de HTMX? (cabecera HX-Request: true).
+
+    En simple: decide si se responde solo un trozo de página (fragmento) o la página completa.
+    """
     return request.headers.get("HX-Request") == "true"
 
 
@@ -155,6 +159,7 @@ def _a_dict(presupuesto: Presupuesto) -> dict:
 
 
 def _formularioVacio() -> dict:
+    """Valores iniciales del formulario «Nuevo presupuesto» (todo vacío, estado En elaboración)."""
     return {
         "code": "", "client_name": "", "id_cliente": "", "cliente_rut": "",
         "estimate_income": "", "start_date": "", "end_date": "", "description": "",
@@ -629,6 +634,11 @@ def eliminar(
     usuario: UsuarioPresupuestosEdicion,
     session: Session = Depends(getSession),
 ):
+    """POST /presupuestos/{id}/eliminar: borra un presupuesto, solo si está En elaboración.
+
+    Uno aprobado no se borra porque ya tiene precios congelados y puede tener seguimiento.
+    Sus ítems se borran en cascada (ON DELETE CASCADE).
+    """
     presupuesto = _buscar(session, presupuesto_id, usuario)
     if presupuesto is None:
         flash(request, "El presupuesto solicitado no existe.", "error")

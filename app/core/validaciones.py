@@ -126,6 +126,7 @@ def textoRangoFechas() -> str:
 
 
 def _mensajeRango(etiqueta: str) -> str:
+    """Atajo: mensaje «la fecha debe estar entre ... y ...» para el campo indicado."""
     return mensajeRangoFechas(etiqueta)
 
 
@@ -217,6 +218,10 @@ class _ReglasHtml(dict):
     """
 
     def __getitem__(self, clave):
+        """Permite usar REGLAS_HTML['fecha_min'] en las plantillas.
+
+        Las fechas se calculan al leerlas (no al importar), así el rango se mueve con el año en curso.
+        """
         if clave == "fecha_min":
             return fechaMinima().isoformat()        # "2026-01-01" (atributo min)
         if clave == "fecha_max":
@@ -232,6 +237,7 @@ class _ReglasHtml(dict):
         return super().__getitem__(clave)
 
     def get(self, clave, defecto=None):
+        """Como dict.get(): devuelve `defecto` si la clave no existe."""
         try:
             return self[clave]
         except KeyError:

@@ -93,6 +93,11 @@ class NotificacionesHtmx(BaseHTTPMiddleware):
     """
 
     async def dispatch(self, request, call_next):
+        """Tras cada petición HTMX, saca los avisos de la sesión y los manda en la cabecera HX-Trigger.
+
+        En simple: así el aviso «Guardado correctamente» aparece aunque la página no se recargue.
+        Técnico: el JS de base.html escucha el evento y pinta la notificación flotante.
+        """
         respuesta = await call_next(request)
         if request.headers.get("HX-Request") != "true" or "session" not in request.scope:
             return respuesta

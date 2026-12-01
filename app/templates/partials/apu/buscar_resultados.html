@@ -3,15 +3,21 @@
     EN SIMPLE: cada resultado es un botón; al pulsarlo, HTMX pide
       /api/apu/{id}/autocompletar y rellena #campos-apu con su ficha.
     `costos` = {id_apu: valor de la asignación de recursos}. Lo devuelve GET /api/apu/buscar (routers/items.py).
+    Indicador de selección: el formulario de items.html guarda `apuSel` (Alpine); el
+      resultado con ese id se marca (fondo, borde rojo y check). Como el estado vive en
+      el formulario, la marca se mantiene aunque se vuelva a buscar.
 -#}
+{% from "partials/ui.html" import icono %}
 {% if apus %}
 <ul class="divide-y divide-gray-100 rounded-lg border border-gray-200 bg-white shadow-sm" role="listbox">
     {% for a in apus %}
     {% set costo = costos.get(a.id, 0) %}
-    <li role="option">
+    <li role="option" :aria-selected="(apuSel === {{ a.id }}).toString()">
         <button
             type="button"
-            class="flex w-full items-center justify-between gap-4 px-3 py-2 text-left text-sm hover:bg-gray-50"
+            class="flex w-full items-center justify-between gap-4 border-l-4 px-3 py-2 text-left text-sm"
+            :class="apuSel === {{ a.id }} ? 'border-sefel-red bg-red-50' : 'border-transparent hover:bg-gray-50'"
+            @click="apuSel = {{ a.id }}"
             hx-get="/api/apu/{{ a.id }}/autocompletar"
             hx-target="#campos-apu"
             hx-swap="innerHTML"
@@ -19,6 +25,10 @@
         >
             <span class="{{ '' if costo else 'opacity-55' }}">
                 <span class="font-semibold">{{ a.code }}</span> · {{ a.name }}
+                <span x-show="apuSel === {{ a.id }}" x-cloak
+                      class="ml-1 inline-flex items-center gap-1 rounded-full bg-sefel-red px-2 py-0.5 align-middle text-xs font-semibold text-white">
+                    {{ icono("check", "size-3") }} Seleccionado
+                </span>
                 {% if a.category %}<span class="block text-xs text-gray-500">{{ a.category }}</span>{% endif %}
             </span>
             <span class="whitespace-nowrap text-right text-gray-500">

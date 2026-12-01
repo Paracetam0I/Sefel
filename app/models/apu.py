@@ -41,6 +41,7 @@ if TYPE_CHECKING:
 
 
 def _validarUnidad(valor: str) -> str:
+    """Unidad obligatoria (m2, m3, kg...): sin espacios sobrantes y no vacía."""
     valor = (valor or "").strip()
     if not valor:
         raise ValueError("La unidad es obligatoria.")
@@ -48,12 +49,14 @@ def _validarUnidad(valor: str) -> str:
 
 
 def _validarCategoria(valor: str | None) -> str | None:
+    """Categoría opcional: vacía -> None; si viene, se valida como texto."""
     if valor is None or not valor.strip():
         return None
     return validarTexto(valor, "La categoría")
 
 
 def _limpiarDescripcion(valor: str | None) -> str | None:
+    """Descripción opcional: texto vacío o solo espacios se guarda como NULL."""
     # Texto vacío o solo espacios -> None (se guarda NULL, no "")
     return valor.strip() or None if valor is not None else None
 
@@ -71,6 +74,7 @@ class APUValidacion(SQLModel):
     @field_validator("name")
     @classmethod
     def validar_nombre(cls, valor: str) -> str:
+        """Nombre obligatorio y con caracteres permitidos (validarTexto)."""
         valor = valor.strip()
         if not valor:
             raise ValueError("El nombre es obligatorio.")
@@ -79,16 +83,19 @@ class APUValidacion(SQLModel):
     @field_validator("unit")
     @classmethod
     def validar_unidad(cls, valor: str) -> str:
+        """Ver _validarUnidad."""
         return _validarUnidad(valor)
 
     @field_validator("category")
     @classmethod
     def validar_categoria(cls, valor: str | None) -> str | None:
+        """Ver _validarCategoria."""
         return _validarCategoria(valor)
 
     @field_validator("description")
     @classmethod
     def limpiar_opcionales(cls, valor: str | None) -> str | None:
+        """Ver _limpiarDescripcion."""
         return _limpiarDescripcion(valor)
 
 
@@ -101,16 +108,19 @@ class APUEdicionValidacion(SQLModel):
     @field_validator("unit")
     @classmethod
     def validar_unidad(cls, valor: str) -> str:
+        """Ver _validarUnidad."""
         return _validarUnidad(valor)
 
     @field_validator("category")
     @classmethod
     def validar_categoria(cls, valor: str | None) -> str | None:
+        """Ver _validarCategoria."""
         return _validarCategoria(valor)
 
     @field_validator("description")
     @classmethod
     def limpiar_opcionales(cls, valor: str | None) -> str | None:
+        """Ver _limpiarDescripcion."""
         return _limpiarDescripcion(valor)
 
 

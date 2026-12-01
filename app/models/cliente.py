@@ -34,6 +34,7 @@ LARGO_NOMBRE_CLIENTE = 50
 
 
 def validarNombreCliente(valor: str) -> str:
+    """Nombre del cliente: obligatorio, con largo máximo y caracteres permitidos."""
     valor = (valor or "").strip()
     if not valor:
         raise ErrorValidacion("El cliente es obligatorio y no puede estar vacío.")
