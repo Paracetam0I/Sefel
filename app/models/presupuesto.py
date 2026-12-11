@@ -296,7 +296,7 @@ class PresupuestoValidacion(_FechasValidacion):
         """Nombre (description) obligatorio y con caracteres permitidos."""
         if not v.strip():
             raise ValueError("campo vacío")
-        return validarTexto(v, "El nombre", puntuacion=True)
+        return validarTexto(v, "El nombre del presupuesto", puntuacion=True)
 
 
 class PresupuestoEdicionValidacion(_FechasValidacion):

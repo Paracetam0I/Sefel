@@ -14,6 +14,8 @@
         hx-post /apu/{id}/recursos/nuevo: crea el recurso en la Base de Datos y lo
         agrega a este APU. Éxito -> reemplaza #asignacion-apu y el evento
         "recurso-creado" cierra el pop-up; error -> se pinta en #error-recurso-nuevo.
+        Si la categoría es Recurso humano, el pop-up cambia (Alpine `esRH`): cargo o
+        especialidad, unidad de tiempo de una lista (hh, día, mes) y rendimiento.
 -#}
 {% extends "base.html" %}
 {% from "partials/ui.html" import icono, encabezado %}
@@ -42,11 +44,21 @@
              elegido: null, cantidad: '',
              get subtotal() { return this.elegido ? Math.round((parseFloat(String(this.cantidad).replace(',', '.')) || 0) * this.elegido.precio) : 0 },
              nuevoAbierto: false,
+             /* Pop-up: categoría y unidad del recurso nuevo (Recurso humano cambia el formulario) */
+             catNuevo: {{ (categorias | list | first) | tojson | forceescape }},
+             unidadNueva: '',
+             unidadesRH: {{ UNIDADES_RH | tojson | forceescape }},
+             get esRH() { return this.catNuevo === 'RECURSO_HUMANO' },
+             ajustarUnidadNueva() { if (this.esRH && !(this.unidadNueva in this.unidadesRH)) this.unidadNueva = 'hh' },
+             get porUnidadNueva() { return { 'hh': 'hora hombre', 'día': 'día', 'mes': 'mes' }[this.unidadNueva] || 'unidad' },
              abrirNuevo(nombre) {
                  this.nuevoAbierto = true;
                  this.$nextTick(() => {
                      const f = this.$refs.formNuevo;
                      f.reset();
+                     this.catNuevo = f.elements.category.value;
+                     this.unidadNueva = '';
+                     this.ajustarUnidadNueva();
                      f.elements.name.value = nombre || '';
                      document.getElementById('error-recurso-nuevo').innerHTML = '';
                      f.elements.name.focus();
@@ -130,31 +142,47 @@
 
             <div id="error-recurso-nuevo" class="mt-4" aria-live="polite"></div>
 
+            <div x-show="esRH" x-cloak class="mt-4 rounded-lg border border-blue-200 bg-blue-50 p-3 text-sm text-blue-900">
+                <strong>Recurso humano:</strong> indica el cargo o especialidad, cuánto cuesta por hora hombre, día
+                o mes (sueldo + leyes sociales) y el rendimiento: cuántas de esas unidades se necesitan por {{ apu.unit }}.
+            </div>
+
             <div class="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <div class="sm:col-span-2">
-                    <label for="nuevo-nombre" class="label">Nombre</label>
+                    <label for="nuevo-nombre" class="label" x-text="esRH ? 'Cargo o especialidad' : 'Nombre'">Nombre</label>
                     <input id="nuevo-nombre" name="name" required maxlength="150" class="field w-full"
                            pattern="{{ REGLAS_HTML.texto_puntuacion.patron }}" title="{{ REGLAS_HTML.texto_puntuacion.ayuda }}"
-                           placeholder="Ej. Cemento especial saco 25 kg">
+                           placeholder="Ej. Cemento especial saco 25 kg"
+                           :placeholder="esRH ? 'Ej. Maestro albañil, Jornal, Electricista' : 'Ej. Cemento especial saco 25 kg'">
                 </div>
                 <div>
                     <label for="nuevo-categoria" class="label">Categoría</label>
-                    <select id="nuevo-categoria" name="category" required class="field select w-full">
+                    <select id="nuevo-categoria" name="category" required class="field select w-full"
+                            x-model="catNuevo" @change="ajustarUnidadNueva()">
                         {% for clave, etiqueta in categorias.items() %}
                         <option value="{{ clave }}">{{ etiqueta }}</option>
                         {% endfor %}
                     </select>
                 </div>
                 <div>
-                    <label for="nuevo-unidad" class="label">Unidad</label>
-                    <input id="nuevo-unidad" name="unit" required maxlength="30" class="field w-full" placeholder="Ej. saco, kg, h, m3">
+                    <label for="nuevo-unidad" class="label" x-text="esRH ? 'Se paga por' : 'Unidad'">Unidad</label>
+                    <input id="nuevo-unidad" name="unit" required maxlength="30" class="field w-full" placeholder="Ej. saco, kg, h, m3"
+                           x-model="unidadNueva" x-show="!esRH" :disabled="esRH">
+                    <template x-if="esRH">
+                        <select id="nuevo-unidad-rh" name="unit" required class="field select w-full" x-model="unidadNueva" aria-label="Se paga por">
+                            {% for clave, etiqueta in UNIDADES_RH.items() %}
+                            <option value="{{ clave }}">{{ etiqueta }}</option>
+                            {% endfor %}
+                        </select>
+                    </template>
                 </div>
                 <div>
-                    <label for="nuevo-costo" class="label">Costo unitario (CLP)</label>
-                    <input id="nuevo-costo" name="unit_cost" type="number" min="0" step="1" required class="field w-full" placeholder="Ej. 6490">
+                    <label for="nuevo-costo" class="label" x-text="esRH ? 'Valor por ' + porUnidadNueva + ' (CLP)' : 'Costo unitario (CLP)'">Costo unitario (CLP)</label>
+                    <input id="nuevo-costo" name="unit_cost" type="number" min="0" step="1" required class="field w-full" placeholder="Ej. 6490"
+                           :placeholder="esRH ? 'Ej. 7500' : 'Ej. 6490'">
                 </div>
                 <div>
-                    <label for="nuevo-cantidad" class="label">Cantidad en este APU <span class="font-normal text-neutral-500">(por {{ apu.unit }})</span></label>
+                    <label for="nuevo-cantidad" class="label"><span x-text="esRH ? 'Rendimiento en este APU' : 'Cantidad en este APU'">Cantidad en este APU</span> <span class="font-normal text-neutral-500">(<span x-show="esRH" x-cloak x-text="(unidadNueva || 'hh') + ' '"></span>por {{ apu.unit }})</span></label>
                     <input id="nuevo-cantidad" name="cantidad" type="number" min="0.0001" step="any" required class="field w-full" placeholder="Ej. 0,35">
                 </div>
             </div>

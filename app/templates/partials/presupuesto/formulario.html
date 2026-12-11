@@ -6,7 +6,7 @@
       - Cliente: al escribir aparece la lista de clientes que coinciden; se elige
         uno o se pulsa "Crear cliente nuevo". Si hay varios con el mismo nombre,
         aparecen todos (con su RUT) para elegir el correcto.
-      - Fechas: solo del año actual o del siguiente.
+      - Fechas: se escriben dd/mm/aaaa, solo del año actual o del siguiente.
       - El estado no se elige aquí: se cambia desde el listado (Aprobar, etc.).
       - Al editar, debajo aparecen los APU del presupuesto: se pueden agregar
         (buscar en el catálogo + cantidad), cambiar de cantidad o quitar.
@@ -32,17 +32,46 @@
           abierto: false,
           errores: { start_date: "", end_date: "" },
           vista: { start_date: false, end_date: false },
+          /* "dd/mm/aaaa" -> "aaaa-mm-dd" ("" si no es una fecha real) */
+          aIso(texto) {
+              const m = /^\s*(\d{1,2})\/(\d{1,2})\/(\d{4})\s*$/.exec(texto || "");
+              if (!m) return "";
+              const d = +m[1], mes = +m[2], a = +m[3];
+              const f = new Date(a, mes - 1, d);
+              if (f.getFullYear() !== a || f.getMonth() !== mes - 1 || f.getDate() !== d) return "";
+              return a + "-" + String(mes).padStart(2, "0") + "-" + String(d).padStart(2, "0");
+          },
+          /* Mientras se escribe, pone las barras solas: 01022026 -> 01/02/2026 */
+          mascara(el, ev) {
+              if (!ev.inputType || !ev.inputType.startsWith("insert")) return;
+              const n = el.value.replace(/\D/g, "").slice(0, 8);
+              el.value = n.length > 4 ? n.slice(0, 2) + "/" + n.slice(2, 4) + "/" + n.slice(4)
+                       : n.length > 2 ? n.slice(0, 2) + "/" + n.slice(2) : n;
+          },
+          /* Botón del calendario: abre el selector nativo y copia la fecha elegida en dd/mm/aaaa */
+          abrirCalendario(cal, campo) {
+              cal.value = this.aIso(campo.value);
+              try { cal.showPicker(); } catch (e) { cal.focus(); cal.click(); }
+          },
+          elegirFecha(cal, campo) {
+              if (!cal.value) return;
+              const [a, m, d] = cal.value.split("-");
+              campo.value = d + "/" + m + "/" + a;
+              this.vista[campo.name] = true;
+              this.validarFecha(campo);
+          },
           validarFecha(el) {
               el.setCustomValidity("");
-              const v = el.validity;
+              const texto = el.value.trim();
+              const iso = this.aIso(texto);
               let msg = "";
-              if (v.valueMissing) msg = el.dataset.vacio;
-              else if (v.badInput || v.rangeOverflow) msg = el.dataset.rango;
-              else if (v.rangeUnderflow) {
-                  msg = (el.name === "end_date" && this.inicio && el.value >= this.$refs.inicio.min)
-                      ? "La fecha de término no puede ser anterior a la fecha de inicio."
-                      : el.dataset.rango;
-              }
+              if (!texto) msg = el.dataset.vacio;
+              else if (!iso) msg = "Escribe la fecha como dd/mm/aaaa (por ejemplo, 05/03/2026).";
+              else if (iso > el.dataset.max) msg = el.dataset.rango;
+              else if (iso < el.dataset.min) msg = el.dataset.rango;
+              else if (el.name === "end_date" && this.inicio && iso < this.inicio)
+                  msg = "La fecha de término no puede ser anterior a la fecha de inicio.";
+              if (el.name === "start_date") this.inicio = iso;
               el.setCustomValidity(msg);
               this.errores[el.name] = msg;
           },
@@ -122,6 +151,9 @@
             - validarFecha() reemplaza el aviso nativo del navegador (que muestra la
               fecha en formato ISO o en otro idioma) por nuestro mensaje en dd/mm/aaaa,
               y lo repite debajo del campo en rojo.
+            - Se escriben como dd/mm/aaaa (campo de texto: las barras se ponen solas);
+              el botón del calendario abre el selector nativo y copia la fecha en ese
+              formato. El servidor la pasa a aaaa-mm-dd (validaciones.fechaIso).
         #}
         {% set f_min, f_max = REGLAS_HTML.fecha_min, REGLAS_HTML.fecha_max %}
         {% set min_inicio = [presupuesto.start_date, f_min] | min if editar and presupuesto.start_date else f_min %}
@@ -129,50 +161,54 @@
         {% set max_termino = [presupuesto.end_date, f_max] | max if editar and presupuesto.end_date else f_max %}
         {% set ayuda_fecha = "Entre el " ~ REGLAS_HTML.fecha_min_texto ~ " y el " ~ REGLAS_HTML.fecha_max_texto ~ " (año actual o siguiente)." %}
 
+        {% for campo, etiqueta, valor, f_desde, f_hasta, ref, mensaje, vacio in [
+            ("start_date", "Inicio", presupuesto.start_date, min_inicio, max_inicio, "inicio",
+             REGLAS_HTML.fecha_inicio_mensaje, "La fecha de inicio es obligatoria."),
+            ("end_date", "Término", presupuesto.end_date, min_inicio, max_termino, "termino",
+             REGLAS_HTML.fecha_termino_mensaje, "La fecha de término es obligatoria."),
+        ] %}
         <div class="block">
-            <label for="start_date" class="text-sm font-medium">Inicio</label>
-            <input type="date" id="start_date" name="start_date" value="{{ presupuesto.start_date }}"
-                   class="field w-full" required
-                   min="{{ min_inicio }}" max="{{ max_inicio }}"
-                   data-rango="{{ REGLAS_HTML.fecha_inicio_mensaje }}"
-                   data-vacio="La fecha de inicio es obligatoria."
-                   x-model="inicio" x-ref="inicio"
-                   @input="validarFecha($el)" @change="validarFecha($el); vista.start_date = true"
-                   @blur="vista.start_date = true" @invalid="validarFecha($el); vista.start_date = true"
-                   :aria-invalid="!!(vista.start_date && errores.start_date)"
-                   aria-describedby="ayuda-start_date">
-            <p id="ayuda-start_date" class="mt-1 text-xs"
-               :class="vista.start_date && errores.start_date ? 'text-red-700' : 'text-neutral-500'"
-               x-text="vista.start_date && errores.start_date ? errores.start_date : {{ ayuda_fecha | tojson | forceescape }}">{{ ayuda_fecha }}</p>
+            <label for="{{ campo }}" class="text-sm font-medium">{{ etiqueta }} <span class="font-normal text-neutral-500">(dd/mm/aaaa)</span></label>
+            <div class="relative">
+                <input type="text" id="{{ campo }}" name="{{ campo }}" value="{{ valor | fecha_texto }}"
+                       class="field w-full pr-11" required maxlength="10" inputmode="numeric" autocomplete="off"
+                       placeholder="dd/mm/aaaa"
+                       data-min="{{ f_desde }}" data-max="{{ f_hasta }}"
+                       data-rango="{{ mensaje }}" data-vacio="{{ vacio }}"
+                       x-ref="{{ ref }}"
+                       @input="mascara($el, $event); validarFecha($el)"
+                       @change="validarFecha($el); vista.{{ campo }} = true"
+                       @blur="vista.{{ campo }} = true" @invalid="validarFecha($el); vista.{{ campo }} = true"
+                       :aria-invalid="!!(vista.{{ campo }} && errores.{{ campo }})"
+                       aria-describedby="ayuda-{{ campo }}">
+                {# Selector nativo oculto: solo se usa para elegir con el calendario #}
+                <input type="date" x-ref="cal_{{ ref }}" tabindex="-1" aria-hidden="true"
+                       min="{{ f_desde }}" max="{{ f_hasta }}"
+                       class="pointer-events-none absolute bottom-0 right-0 h-px w-px opacity-0"
+                       @change="elegirFecha($el, $refs.{{ ref }})">
+                <button type="button" class="absolute inset-y-0 right-0 flex items-center px-3 text-neutral-500 hover:text-sefel-black"
+                        title="Elegir en el calendario" aria-label="Elegir {{ etiqueta | lower }} en el calendario"
+                        @click="abrirCalendario($refs.cal_{{ ref }}, $refs.{{ ref }})">
+                    {{ icono("calendario") }}
+                </button>
+            </div>
+            <p id="ayuda-{{ campo }}" class="mt-1 text-xs"
+               :class="vista.{{ campo }} && errores.{{ campo }} ? 'text-red-700' : 'text-neutral-500'"
+               x-text="vista.{{ campo }} && errores.{{ campo }} ? errores.{{ campo }} : {{ ayuda_fecha | tojson | forceescape }}">{{ ayuda_fecha }}</p>
         </div>
-        <div class="block">
-            <label for="end_date" class="text-sm font-medium">Término</label>
-            {# El término no puede ser anterior al inicio: su mínimo sigue a la fecha de inicio #}
-            <input type="date" id="end_date" name="end_date" value="{{ presupuesto.end_date }}"
-                   class="field w-full" required
-                   :min="inicio || '{{ min_inicio }}'" max="{{ max_termino }}"
-                   data-rango="{{ REGLAS_HTML.fecha_termino_mensaje }}"
-                   data-vacio="La fecha de término es obligatoria."
-                   x-ref="termino"
-                   @input="validarFecha($el)" @change="validarFecha($el); vista.end_date = true"
-                   @blur="vista.end_date = true" @invalid="validarFecha($el); vista.end_date = true"
-                   :aria-invalid="!!(vista.end_date && errores.end_date)"
-                   aria-describedby="ayuda-end_date">
-            <p id="ayuda-end_date" class="mt-1 text-xs"
-               :class="vista.end_date && errores.end_date ? 'text-red-700' : 'text-neutral-500'"
-               x-text="vista.end_date && errores.end_date ? errores.end_date : {{ ayuda_fecha | tojson | forceescape }}">{{ ayuda_fecha }}</p>
-        </div>
+        {% endfor %}
     </div>
 
     <div class="block">
-        <label for="description" class="text-sm font-medium">Nombre</label>
+        <label for="description" class="text-sm font-medium">Nombre del presupuesto</label>
         {# En la BD el campo sigue siendo `description` #}
         {% if editar %}
         <p class="field flex w-full items-center gap-2 bg-gray-50 text-neutral-500">{{ icono("candado") }} {{ presupuesto.description }}</p>
-        <p class="mt-1 text-xs text-neutral-500">El código y el nombre no se pueden modificar una vez creado el presupuesto.</p>
+        <p class="mt-1 text-xs text-neutral-500">El código y el nombre del presupuesto no se pueden modificar una vez creado.</p>
         {% else %}
         <input id="description" name="description" value="{{ presupuesto.description }}" class="field w-full" required maxlength="500"
-               pattern="{{ texto_p.patron }}" title="{{ texto_p.ayuda }}">
+               pattern="{{ texto_p.patron }}" title="{{ texto_p.ayuda }}"
+               placeholder="Nombre del presupuesto">
         {% endif %}
     </div>
 

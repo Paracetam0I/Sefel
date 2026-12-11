@@ -143,3 +143,37 @@ def test_roles_de_materiales_entran(client, session, rol):
     loginComo(client, session, rol)
     html = client.get("/base-datos").text
     assert "Base de Datos" in html and 'href="/base-datos"' in html
+
+
+# Recurso humano: formulario propio (cargo y valor por hora hombre / día / mes)
+# ==========================================
+
+def test_formulario_cambia_para_recurso_humano(logged_in_client):
+    html = logged_in_client.get("/base-datos/nuevo", headers=HTMX).text
+    assert "Cargo o especialidad" in html and "Se paga por" in html
+    assert 'value="hh"' in html and "Hora hombre (HH)" in html
+
+
+@pytest.mark.parametrize("unidad", ["hh", "día", "mes"])
+def test_recurso_humano_acepta_unidades_de_tiempo(logged_in_client, session, unidad):
+    logged_in_client.post("/base-datos", data=datosRecurso(name="Maestro albañil", category="RECURSO_HUMANO", unit=unidad), headers=HTMX)
+    assert session.exec(select(Material)).one().unit == unidad
+
+
+@pytest.mark.parametrize("unidad", ["saco", "m3", "kg"])
+def test_recurso_humano_rechaza_unidades_de_material(logged_in_client, session, unidad):
+    respuesta = logged_in_client.post("/base-datos", data=datosRecurso(name="Maestro albañil", category="RECURSO_HUMANO", unit=unidad), headers=HTMX)
+    assert "Para un recurso humano la unidad debe ser hora hombre (HH), día o mes." in respuesta.text
+    assert session.exec(select(Material)).first() is None
+
+
+def test_editar_recurso_humano_conserva_su_unidad_antigua(logged_in_client, session):
+    material = crearMaterial(session, "Jornal", 5000, CategoriaRecurso.RECURSO_HUMANO, "jornada")
+    logged_in_client.post(f"/base-datos/{material.id}", data={"unit": "jornada", "unit_cost": "5500"}, headers=HTMX)
+    session.refresh(material)
+    assert (material.unit, material.unit_cost) == ("jornada", 5500)
+
+    respuesta = logged_in_client.post(f"/base-datos/{material.id}", data={"unit": "saco", "unit_cost": "5500"}, headers=HTMX)
+    assert "Para un recurso humano la unidad debe ser" in respuesta.text
+    session.refresh(material)
+    assert material.unit == "jornada"

@@ -5,7 +5,8 @@
     `costos` = {id_apu: valor de la asignación de recursos}. Lo devuelve GET /api/apu/buscar (routers/items.py).
     Indicador de selección: el formulario de items.html guarda `apuSel` (Alpine); el
       resultado con ese id se marca (fondo, borde rojo y check). Como el estado vive en
-      el formulario, la marca se mantiene aunque se vuelva a buscar.
+      el formulario, la marca se mantiene aunque se vuelva a buscar. Al elegir uno, la
+      lista se oculta (`listaAbierta = false`) hasta que se vuelva a usar el buscador.
 -#}
 {% from "partials/ui.html" import icono %}
 {% if apus %}
@@ -17,7 +18,7 @@
             type="button"
             class="flex w-full items-center justify-between gap-4 border-l-4 px-3 py-2 text-left text-sm"
             :class="apuSel === {{ a.id }} ? 'border-sefel-red bg-red-50' : 'border-transparent hover:bg-gray-50'"
-            @click="apuSel = {{ a.id }}"
+            @click="apuSel = {{ a.id }}; listaAbierta = false"
             hx-get="/api/apu/{{ a.id }}/autocompletar"
             hx-target="#campos-apu"
             hx-swap="innerHTML"

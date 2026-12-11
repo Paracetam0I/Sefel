@@ -112,6 +112,31 @@ def textoFecha(valor: date) -> str:
     return valor.strftime("%d/%m/%Y")
 
 
+_PATRON_FECHA_TEXTO = re.compile(r"^\s*(\d{1,2})[/-](\d{1,2})[/-](\d{4})\s*$")
+
+
+def fechaIso(valor: str | None) -> str:
+    """"dd/mm/aaaa" (lo que escribe el usuario) -> "aaaa-mm-dd" (lo que valida pydantic).
+
+    Solo reordena: si el texto no tiene ese formato se devuelve tal cual (un
+    "aaaa-mm-dd" sigue funcionando y una fecha imposible la rechaza la validación).
+    """
+    coincide = _PATRON_FECHA_TEXTO.match(valor or "")
+    if not coincide:
+        return valor or ""
+    dia, mes, anio = coincide.groups()
+    return f"{anio}-{int(mes):02d}-{int(dia):02d}"
+
+
+def textoDesdeIso(valor: str | None) -> str:
+    """"aaaa-mm-dd" -> "dd/mm/aaaa" para mostrarla en el formulario; otro texto, tal cual."""
+    coincide = re.match(r"^(\d{4})-(\d{2})-(\d{2})$", valor or "")
+    if not coincide:
+        return valor or ""
+    anio, mes, dia = coincide.groups()
+    return f"{dia}/{mes}/{anio}"
+
+
 def mensajeRangoFechas(etiqueta: str = "La fecha") -> str:
     """Mensaje único del rango permitido, igual en el servidor y en el navegador.
 

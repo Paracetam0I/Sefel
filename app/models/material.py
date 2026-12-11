@@ -67,6 +67,33 @@ PREFIJOS_CATEGORIA = {
 }
 
 
+# Recurso humano: no se trata como un material. Se registra el cargo o
+# especialidad y su valor por unidad de TIEMPO (hora hombre, día o mes), así
+# que la unidad se elige de esta lista en vez de escribirse a mano.
+UNIDADES_RECURSO_HUMANO = {
+    "hh": "Hora hombre (HH)",
+    "día": "Día (jornada)",
+    "mes": "Mes",
+}
+
+
+def esRecursoHumano(categoria) -> bool:
+    """¿La categoría (enum o texto) es Recurso humano?"""
+    return getattr(categoria, "value", categoria) == CategoriaRecurso.RECURSO_HUMANO.value
+
+
+def validarUnidadRecursoHumano(unidad: str, actual: str | None = None) -> str | None:
+    """Mensaje de error si la unidad no sirve para un recurso humano (None si está bien).
+
+    `actual` es la unidad ya guardada (al editar): se acepta aunque no esté en la
+    lista, para no obligar a cambiar recursos creados antes de esta regla.
+    """
+    unidad = (unidad or "").strip()
+    if unidad in UNIDADES_RECURSO_HUMANO or (actual is not None and unidad == actual):
+        return None
+    return "Para un recurso humano la unidad debe ser hora hombre (HH), día o mes."
+
+
 def etiquetaCategoria(categoria) -> str:
     """CategoriaRecurso (o su texto) -> 'Materiales', 'Recurso humano', ..."""
     clave = getattr(categoria, "value", categoria)

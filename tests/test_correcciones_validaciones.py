@@ -277,7 +277,10 @@ def test_base_tiene_el_contenedor_de_notificaciones(logged_in_client):
 def test_formulario_limita_las_fechas(logged_in_client):
     html = logged_in_client.get("/presupuestos/nuevo", headers=HTMX).text
     assert 'min="2026-01-01"' in html and 'max="2027-12-31"' in html
-    assert ":min=\"inicio ||" in html                    # el término sigue al inicio
+    # Las fechas se escriben dd/mm/aaaa: el rango va en data-min/data-max para la validación en vivo
+    assert 'placeholder="dd/mm/aaaa"' in html
+    assert 'data-min="2026-01-01"' in html and 'data-max="2027-12-31"' in html
+    assert 'type="date" name=' not in html                # el calendario nativo no se envía
 
 
 # B.2, B.5, B.6 · Caracteres
@@ -286,7 +289,7 @@ def test_formulario_limita_las_fechas(logged_in_client):
 @pytest.mark.parametrize("valor", ["ACME $", "Obra #2", "Obra; urgente", "Obra (fase 1)", "Obra!"])
 def test_nombre_rechaza_simbolos_al_crear(logged_in_client, session, valor):
     respuesta = logged_in_client.post("/presupuestos", data=datosPresupuesto(description=valor), headers=HTMX)
-    assert "El nombre tiene caracteres no permitidos" in respuesta.text
+    assert "El nombre del presupuesto tiene caracteres no permitidos" in respuesta.text
 
 
 @pytest.mark.parametrize("valor", ["ACME $", "Obra #2", "Obra; urgente", "Obra (fase 1)", "Obra!"])
@@ -355,10 +358,10 @@ def test_columna_y_campo_se_llaman_nombre(logged_in_client, session):
     assert '<th class="th">Presupuesto</th>' not in lista
 
     formulario = logged_in_client.get("/presupuestos/nuevo", headers=HTMX).text
-    assert ">Nombre</label>" in formulario and "Descripción" not in formulario
+    assert ">Nombre del presupuesto</label>" in formulario and "Descripción" not in formulario
 
     vacio = logged_in_client.post("/presupuestos", data=datosPresupuesto(description=" "), headers=HTMX)
-    assert "El nombre es obligatorio" in vacio.text
+    assert "El nombre del presupuesto es obligatorio" in vacio.text
 
 
 # Seeds

@@ -2,6 +2,11 @@
     partials/base_datos/formulario.html — Crear o editar un recurso (fragmento del modal).
     - Crear: categoría (lista fija), nombre, unidad, costo y descripción. El código lo asigna el sistema.
     - Editar: código, nombre y categoría bloqueados (solo lectura); cambian unidad, costo y descripción.
+    - Recurso humano NO se trata como un material: al elegir esa categoría el
+      formulario cambia (Alpine `esRH`): se pide el cargo o especialidad, la unidad
+      se elige entre hora hombre / día / mes (UNIDADES_RH) y el costo pasa a ser el
+      valor por esa unidad de tiempo (sueldo + leyes sociales). Sin JavaScript se
+      ve el formulario general; el servidor igual exige una de esas unidades.
     `material` puede ser None, un Material o un dict con lo escrito (tras un error).
 -#}
 {% from "partials/ui.html" import icono %}
@@ -16,7 +21,23 @@
 <form method="post"
       action="{{ '/base-datos/' ~ m.id if editar else '/base-datos' }}"
       hx-post="{{ '/base-datos/' ~ m.id if editar else '/base-datos' }}"
-      hx-target="#modal-base-datos" hx-swap="innerHTML">
+      hx-target="#modal-base-datos" hx-swap="innerHTML"
+      x-data='{
+          cat: {{ (cat_actual or "") | tojson }},
+          unidad: {{ (m.unit or "") | tojson }},
+          unidadesRH: {{ UNIDADES_RH | tojson }},
+          init() { if (this.esRH && !this.unidad) this.ajustarUnidad() },
+          get esRH() { return this.cat === "RECURSO_HUMANO" },
+          /* Al pasar a Recurso humano, la unidad por defecto es la hora hombre */
+          ajustarUnidad() { if (this.esRH && !(this.unidad in this.unidadesRH)) this.unidad = "hh" },
+          get porUnidad() { return { "hh": "hora hombre", "día": "día", "mes": "mes" }[this.unidad] || this.unidad || "unidad" }
+      }'>
+    {# Aviso que explica cómo se registra un recurso humano #}
+    <div x-show="esRH" x-cloak class="mb-5 rounded-lg border border-blue-200 bg-blue-50 p-4 text-sm text-blue-900">
+        <strong>Recurso humano:</strong> registra el cargo o especialidad (no una persona) y cuánto le cuesta a
+        la empresa por hora hombre, día o mes, incluyendo leyes sociales. En el APU, la cantidad será el
+        rendimiento: cuántas horas hombre (o días) se necesitan por unidad de partida.
+    </div>
     <div class="grid grid-cols-1 gap-5 sm:grid-cols-2">
 
         {% if editar %}
@@ -36,7 +57,8 @@
         {% else %}
         <div>
             <label for="category" class="label">Categoría</label>
-            <select id="category" name="category" required class="field select w-full">
+            <select id="category" name="category" required class="field select w-full"
+                    x-model="cat" @change="ajustarUnidad()">
                 <option value="" disabled {% if not cat_actual %}selected{% endif %}>Selecciona…</option>
                 {% for clave, etiqueta in categorias.items() %}
                 <option value="{{ clave }}" {% if cat_actual == clave %}selected{% endif %}>{{ etiqueta }}</option>
@@ -45,25 +67,41 @@
             <p class="mt-1 text-xs text-neutral-500">El código (MAT-0001, RH-0001…) se asigna solo según la categoría.</p>
         </div>
         <div>
-            <label for="name" class="label">Nombre</label>
+            <label for="name" class="label" x-text="esRH ? 'Cargo o especialidad' : 'Nombre'">Nombre</label>
             <input id="name" name="name" type="text" value="{{ m.name or '' }}" maxlength="150" required
                    pattern="{{ REGLAS_HTML.texto_puntuacion.patron }}" title="{{ REGLAS_HTML.texto_puntuacion.ayuda }}"
-                   class="field w-full" placeholder="Ej. Cemento especial saco 25 kg">
+                   class="field w-full" placeholder="Ej. Cemento especial saco 25 kg"
+                   :placeholder="esRH ? 'Ej. Maestro albañil, Jornal, Electricista' : 'Ej. Cemento especial saco 25 kg'">
             <p class="mt-1 text-xs text-neutral-500">No se puede repetir dentro de la misma categoría.</p>
         </div>
         {% endif %}
 
         <div>
-            <label for="unit" class="label">Unidad</label>
-            <input id="unit" name="unit" type="text" value="{{ m.unit or '' }}" maxlength="30" required
-                   class="field w-full" placeholder="Ej. saco, m3, hh, día">
+            <label for="unit" class="label" x-text="esRH ? 'Se paga por' : 'Unidad'">Unidad</label>
+            {# Material, maquinaria, proveedores: unidad libre. Sin JavaScript es el único campo. #}
+            <input id="unit" name="unit" type="text" x-model="unidad" value="{{ m.unit or '' }}" maxlength="30" required
+                   x-show="!esRH" :disabled="esRH"
+                   class="field w-full" placeholder="Ej. saco, m3, kg, día">
+            {# Recurso humano: unidad de tiempo de una lista fija #}
+            <template x-if="esRH">
+                <select id="unit-rh" name="unit" required class="field select w-full" x-model="unidad" aria-label="Se paga por">
+                    {% for clave, etiqueta in UNIDADES_RH.items() %}
+                    <option value="{{ clave }}">{{ etiqueta }}</option>
+                    {% endfor %}
+                    {% if editar and m.unit and m.unit not in UNIDADES_RH %}
+                    <option value="{{ m.unit }}">{{ m.unit }} (actual)</option>
+                    {% endif %}
+                </select>
+            </template>
         </div>
 
         <div>
-            <label for="unit_cost" class="label">Costo unitario (CLP)</label>
+            <label for="unit_cost" class="label"
+                   x-text="esRH ? 'Valor por ' + porUnidad + ' (CLP)' : 'Costo unitario (CLP)'">Costo unitario (CLP)</label>
             <input id="unit_cost" name="unit_cost" type="number" min="0" step="1" required
                    value="{{ m.unit_cost if m.unit_cost is defined and m.unit_cost is not none else '' }}"
-                   class="field w-full">
+                   class="field w-full" :placeholder="esRH ? 'Ej. 7500' : ''">
+            <p x-show="esRH" x-cloak class="mt-1 text-xs text-neutral-500">Costo empresa: sueldo más leyes sociales y otros pagos asociados.</p>
             {% if editar %}
             <p class="mt-1 text-xs text-neutral-500">Al cambiarlo se recalculan los presupuestos en elaboración que lo usan. Los aprobados no cambian.</p>
             {% endif %}
@@ -71,12 +109,13 @@
 
         <div class="sm:col-span-2">
             <label for="description" class="label">Descripción</label>
-            <textarea id="description" name="description" rows="3" class="field w-full">{{ m.description or '' }}</textarea>
+            <textarea id="description" name="description" rows="3" class="field w-full"
+                      :placeholder="esRH ? 'Ej. Incluye leyes sociales, colación y movilización' : ''">{{ m.description or '' }}</textarea>
         </div>
     </div>
 
     <div class="mt-6 flex justify-end gap-3 border-t border-gray-100 pt-5">
         <button type="button" class="btn btn-outline" @click="$dispatch('cerrar-modal-base-datos')">Cancelar</button>
-        <button type="submit" class="btn btn-primary">{{ "Guardar cambios" if editar else "Guardar recurso" }}</button>
+        <button type="submit" class="btn btn-primary">{% if editar %}Guardar cambios{% else %}<span x-text="esRH ? 'Guardar recurso humano' : 'Guardar recurso'">Guardar recurso</span>{% endif %}</button>
     </div>
 </form>

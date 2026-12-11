@@ -49,7 +49,7 @@ from app.core.codigos import conGuardadoReintentando, siguienteCodigoPresupuesto
 from app.core.db import getSession
 from app.core.pdf_presupuesto import generarPdfPresupuesto, nombreArchivo
 from app.core.routers.clientes import resolverCliente
-from app.core.validaciones import mensajeDe, normalizarTexto, textoRangoFechas
+from app.core.validaciones import fechaIso, mensajeDe, normalizarTexto, textoRangoFechas
 from app.core.dependencies import CurrentUser, requireRoles
 from app.core.permisos import (
     ROLES_PRESUPUESTOS_LECTURA,
@@ -184,10 +184,10 @@ def _mensajeError(exc: ValidationError) -> str:
         return f"{etiqueta} no es válida: debe estar {textoRangoFechas()}."
     if campo == "description":
         if tipo in ("value_error", "string_too_short"):
-            return "El nombre es obligatorio y no puede estar vacío."
+            return "El nombre del presupuesto es obligatorio y no puede estar vacío."
         if tipo == "string_too_long":
-            return "El nombre no puede superar los 500 caracteres."
-        return "Revisa el campo nombre."
+            return "El nombre del presupuesto no puede superar los 500 caracteres."
+        return "Revisa el campo nombre del presupuesto."
     return "Revisa los datos ingresados."
 
 
@@ -405,6 +405,8 @@ def crear(
     Se crea En elaboración y sin ítems (totales en 0); el creador queda en id_usuario.
     El ingreso estimado ya no se pide al crear (queda en 0; si llega, se ignora).
     """
+    # El formulario muestra dd/mm/aaaa; se pasa a aaaa-mm-dd para validar y guardar
+    start_date, end_date = fechaIso(start_date), fechaIso(end_date)
     escrito = {
         **_formularioVacio(),
         "client_name": client_name, "id_cliente": id_cliente, "cliente_rut": cliente_rut,
@@ -484,6 +486,7 @@ def actualizar(
         flash(request, "El presupuesto solicitado ya no existe.", "error")
         return RedirectResponse(LISTA_URL, status_code=303)
 
+    start_date, end_date = fechaIso(start_date), fechaIso(end_date)
     escrito = {
         **_a_dict(presupuesto),
         "estimate_income": estimate_income, "start_date": start_date, "end_date": end_date,
