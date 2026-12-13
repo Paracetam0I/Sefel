@@ -274,10 +274,8 @@ Encontrado al revisar el código el 26/11/2026:
 | Tema | Detalle | Archivo |
 |---|---|---|
 | Plantilla sin uso aparente | Ningún router renderiza `admin-panel/form.html`. El formulario de usuarios vive en `list.html` (`?nuevo=1`) | `templates/admin-panel/form.html` |
-| Rutas de prueba | `/protegido`, `/prueba/solo-admin`, `/prueba/presupuestos` y `/api/saludo` se eliminarán más adelante | `app/main.py` |
 | Redirección después del login | Siempre va a `/dashboard`. Hay un comentario para usar `next_url` | `app/main.py` |
 | APU repetido en un presupuesto | No hay restricción única (`id_presupuesto`, `id_apu`): hoy un APU puede repetirse en el mismo presupuesto | `models/detalle_presupuesto.py` |
-| Codificación de `requirements.txt` | El archivo está en UTF-16, no en UTF-8. `pip` lo lee, pero algunas herramientas no | `requirements.txt` |
 
 ---
 

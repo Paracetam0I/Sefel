@@ -29,10 +29,31 @@ def test_login_incorrecto(client, user):
 
 
 def test_acceso_sin_sesion(client):
-    response = client.get("/protegido", follow_redirects=False)
+    response = client.get("/dashboard", follow_redirects=False)
 
     assert response.status_code == 303
     assert response.headers["location"].startswith("/login")
+
+
+def test_raiz_sin_sesion_va_al_login(client):
+    """El link que se comparte (/) lleva al login si no hay sesión."""
+    response = client.get("/", follow_redirects=False)
+
+    assert response.status_code == 303
+    assert response.headers["location"].startswith("/login")
+
+
+def test_raiz_con_sesion_va_al_dashboard(client, user):
+    client.post(
+        "/login",
+        data={"username": user.username, "password": "TestPassword123"},
+        follow_redirects=False,
+    )
+
+    response = client.get("/", follow_redirects=False)
+
+    assert response.status_code == 303
+    assert response.headers["location"] == "/dashboard"
 
 
 def test_acceso_con_rol_incorrecto(client, user, session):
@@ -50,7 +71,7 @@ def test_acceso_con_rol_incorrecto(client, user, session):
     )
     assert login.status_code == 303
 
-    response = client.get("/prueba/solo-admin")
+    response = client.get("/admin/users")
 
     assert response.status_code == 403
 

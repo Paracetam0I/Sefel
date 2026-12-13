@@ -14,7 +14,9 @@ TÉCNICO
     - Datos (lectura/escritura): platformdirs da la carpeta estándar del
       sistema operativo, p. ej. en Windows
       C:/Users/<usuario>/AppData/Local/inacap/APU sefel/
+      La variable SEFEL_DATA_DIR la reemplaza (servidor web, ver userDataPath).
 """
+import os
 import sys
 from pathlib import Path
 import platformdirs
@@ -39,8 +41,15 @@ def userDataPath(rel: str) -> Path:
 
     Crea las carpetas intermedias si no existen (no crea el archivo final).
     Ej.: userDataPath("data/sefel.db") -> .../APU sefel/data/sefel.db
+
+    SEFEL_DATA_DIR cambia esa carpeta. En Azure App Service se apunta a
+    /home/sefel, porque /home es lo único que sobrevive a los reinicios.
     """
-    base = Path(platformdirs.user_data_dir(APP_NAME, APP_AUTHOR))
+    carpeta = os.getenv("SEFEL_DATA_DIR")
+    base = (
+        Path(carpeta).resolve() if carpeta
+        else Path(platformdirs.user_data_dir(APP_NAME, APP_AUTHOR))
+    )
     full = base / rel
     full.parent.mkdir(parents=True, exist_ok=True)
     return full

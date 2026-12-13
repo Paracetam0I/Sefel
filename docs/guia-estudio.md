@@ -284,5 +284,4 @@ Reconocer límites con una propuesta de mejora suele sumar puntos:
 | Los listados cargan todos los registros; con miles de APU o presupuestos serían más lentos | Paginar y filtrar en la consulta SQL |
 | Un mismo APU puede agregarse dos veces al mismo presupuesto (no hay restricción única) | Agregar un índice único (`id_presupuesto`, `id_apu`) en `models/detalle_presupuesto.py`, o sumar la cantidad al ítem existente |
 | SQLite en modo WAL no funciona si la base está en una carpeta de red compartida | Usar el modo red (`--red`): un PC aloja la base y los demás entran por navegador |
-| Quedan rutas de prueba en `app/main.py` (`/protegido`, `/prueba/...`, `/api/saludo`) | Eliminarlas antes de la versión final |
 | Tras el login siempre se va al dashboard, no a la página que se pidió | Usar el parámetro `next` que ya se envía |
