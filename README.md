@@ -4,6 +4,8 @@ Herramienta de escritorio de **SEFEL Ingeniería & Construcción** para mantener
 
 **Stack:** FastAPI · SQLModel/SQLAlchemy · Alembic · SQLite · Jinja2 + HTMX + Alpine.js · Tailwind CSS · ReportLab · pywebview (ventana de escritorio).
 
+**Versión web (link para el cliente):** se publica en Azure App Service con el plan gratuito. Paso a paso en [`docs/despliegue-azure.md`](docs/despliegue-azure.md).
+
 **Para estudiar o presentar el proyecto:** [`docs/guia-estudio.md`](docs/guia-estudio.md) (recorrido de la demo, fórmulas y preguntas frecuentes). Mapa de archivos: [`docs/arquitectura.md`](docs/arquitectura.md).
 
 ---
@@ -38,8 +40,9 @@ Todos los comandos se ejecutan desde la raíz del repositorio.
 python -m venv .venv
 .venv\Scripts\activate
 
-# 2. Instalar dependencias
+# 2. Instalar dependencias (la segunda línea solo para la ventana de escritorio / el .exe)
 pip install -r requirements.txt
+pip install -r requirements-escritorio.txt
 
 # 3. Compilar el CSS de Tailwind (genera app/static/css/output.css)
 tailwindcss -i app/static/css/input.css -o app/static/css/output.css --minify
