@@ -130,18 +130,6 @@ def main(argv: list[str] | None = None) -> int:
         print("Listo (sin abrir la aplicación).")
         return 0
 
-    if args.solo_servidor:
-        # Sin ventana: no se importa client.py (carga pywebview, que solo
-        # viene en requirements-escritorio.txt).
-        import uvicorn
-        from app.main import app
-
-        host = "0.0.0.0" if args.red else "127.0.0.1"
-        puerto = args.puerto or 8765
-        print(f"Servidor en http://127.0.0.1:{puerto}", flush=True)
-        uvicorn.run(app, host=host, port=puerto)
-        return 0
-
     import client
 
     host = client.HOST_RED if args.red else client.HOST
@@ -155,8 +143,14 @@ def main(argv: list[str] | None = None) -> int:
         print(client.avisoRed(puerto))
     print("=" * 60, flush=True)
 
-    # la BD ya quedó lista arriba
-    client.main(puerto, preparar=False, red=args.red)
+    if args.solo_servidor:
+        import uvicorn
+        from app.main import app
+
+        uvicorn.run(app, host=host, port=puerto)
+    else:
+        # la BD ya quedó lista arriba
+        client.main(puerto, preparar=False, red=args.red)
     return 0
 
 

@@ -18,8 +18,7 @@ TÉCNICO
       (sesión BD, usuario, rol) -> plantilla Jinja -> respuesta.
     Los errores (sin login, sin rol, BD) los atrapan los handlers de
     app/core/handlers.py; cualquier otro error inesperado, manejarErrorInesperado.
-    La app se sirve con uvicorn: en la web, scripts/servidor.py (Azure App
-    Service, ver docs/despliegue-azure.md); en local, scripts/iniciar.py.
+    La app se sirve con uvicorn (ver client.py / scripts/iniciar.py).
 """
 
 import logging
@@ -27,6 +26,8 @@ import os
 import sys
 import time
 from math import ceil
+
+from typing import Annotated
 
 from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse
@@ -40,10 +41,10 @@ from sqlmodel import Session, select
 from starlette.middleware.sessions import SessionMiddleware
 
 from app.core.logging import configuracionLogging
-from app.core.config import SECRET_KEY, SOLO_HTTPS
+from app.core.config import SECRET_KEY
 from app.core.flash import NotificacionesHtmx
 from app.core.handlers import MENSAJE_INACTIVIDAD, registerAuthHandlers
-from app.core.dependencies import CurrentUser
+from app.core.dependencies import CurrentUser, getCurrentUser
 from app.core.dependencies import MOTIVO_INACTIVIDAD, OptionalUser, marcarActividad
 from app.core.bloqueo import (
     BLOQUEO_TEMPORAL,
@@ -58,7 +59,9 @@ from app.core.db import getSession
 from app.core.routers import (
     admin, apu, clientes, dashboard, detalle_apu, items, materiales, presupuestos, seguimiento,
 )
-from app.models.user import User
+from app.core.dependencies import requireRoles
+
+from app.models.user import User, UserRole
 from app.templates import templates
 
 
@@ -66,7 +69,7 @@ from app.templates import templates
 logger = configuracionLogging()
 
 # docs/redoc/openapi en None: se desactiva la documentación automática
-# (/docs): es una aplicación web para personas, no una API pública.
+# (/docs), porque es una app de escritorio, no una API pública.
 app = FastAPI(
     title="Proyecto APU Sefel",
     version="0.1.0",
@@ -89,9 +92,7 @@ app.add_middleware(
     session_cookie="sefel_session",
     max_age=60 * 60 * 8,  # la sesión dura 8 horas
     same_site="lax",
-    # En la web (Azure) la cookie solo viaja por HTTPS; en local (http://127.0.0.1)
-    # queda en False. Se controla con SEFEL_HTTPS (ver app/core/config.py).
-    https_only=SOLO_HTTPS,
+    https_only=False,  # la app corre en http://127.0.0.1, no en https
 )
 
 def getBaseDir() -> str:
@@ -127,6 +128,33 @@ app.include_router(clientes.router)
 app.include_router(items.router)
 app.include_router(seguimiento.router)
 app.include_router(dashboard.router)
+
+# Test de sesión 
+@app.get("/protegido")
+def rutaProtegida(request: Request, user: CurrentUser):
+    """Ruta de PRUEBA: confirma que la sesión funciona (devuelve el usuario). Se eliminará."""
+    return {"hola": user.username}
+
+@app.get("/prueba/solo-admin")
+def rutaSoloAdmin(
+    #cuando se usa Annotated, el primer argumento es el tipo de dato que se espera, 
+    # y el segundo argumento es la dependencia que se va a usar para obtener ese dato. 
+    # En este caso, se espera un objeto User, y la dependencia es requireRoles(UserRole.ADMIN), 
+    # que verifica que el usuario tenga el rol de ADMIN. Si no lo tiene, se lanza una excepción RoleForbidden.
+    
+    user: Annotated[User, Depends(requireRoles(UserRole.ADMIN))], 
+):
+    """Ruta de PRUEBA: solo ADMIN (ejemplo de requireRoles). Se eliminará."""
+    return {"hola": user.username, "rol": user.role.value}
+
+
+@app.get(
+    "/prueba/presupuestos",
+    dependencies=[Depends(requireRoles(UserRole.ADMIN, UserRole.BUDGETS))],
+)
+def rutaPresupuestos():
+    """Ruta de PRUEBA: solo roles de presupuestos. Se eliminará."""
+    return {"ok": "puedes ver presupuestos"}
 
 @app.on_event("startup")
 async def registrarInicio():
@@ -189,14 +217,27 @@ async def manejarErrorInesperado(
 
 
 @app.get("/")
-def index(usuario: CurrentUser):
-    """Raíz del sitio (el link que se comparte): con sesión va al dashboard.
+def index(request: Request, usuario: CurrentUser):
+    """Página de inicio (requiere login)."""
+    return templates.TemplateResponse(
+        request=request,
+        name="index.html",
+        context={"usuario": usuario},
+    )
 
-    Sin sesión, CurrentUser lanza LoginRequired y el handler redirige a /login.
-    """
-    return RedirectResponse(url="/dashboard", status_code=303)
 
-
+@app.get(
+    "/api/saludo",
+    response_class=HTMLResponse,
+    dependencies=[Depends(getCurrentUser)],
+) #este endpoint es para probar que la sesión funciona, y que el usuario está logueado. Si no lo está, devuelve un 401
+def saludo():
+    """Ruta de PRUEBA de HTMX: devuelve un fragmento de HTML. Se eliminará."""
+    return (
+        "<p class='text-green-700 font-semibold'>"
+        "¡Respuesta desde FastAPI con HTMX!</p>"
+    )
+    
 # OptionalUser permite que la ruta pueda tener usuarios sin sesiones
 # CurrentUser permite que únicamente los usuarios con sesiones puedan estar en las páginas
 
