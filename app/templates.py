@@ -28,8 +28,8 @@ from app.core.formato import (
 )
 from app.core.config import INACTIVIDAD_MAXIMA_SEGUNDOS
 from app.core.permisos import puede
-from app.core.validaciones import REGLAS_HTML
-from app.models.material import ETIQUETAS_CATEGORIA, etiquetaCategoria
+from app.core.validaciones import REGLAS_HTML, textoDesdeIso
+from app.models.material import ETIQUETAS_CATEGORIA, UNIDADES_RECURSO_HUMANO, etiquetaCategoria
 from app.models.presupuesto import ETIQUETAS_ESTADO, etiquetaEstado
 
 def getBaseDir() -> str:
@@ -54,6 +54,7 @@ templates.env.globals["inactividad_ms"] = INACTIVIDAD_MAXIMA_SEGUNDOS * 1000  # 
 # --- Filtros: {{ valor | filtro }} ---
 templates.env.filters["clp"] = formatearClp        # 1500 -> "$ 1.500"
 templates.env.filters["fecha"] = formatearFecha    # datetime -> "26/11/2026"
+templates.env.filters["fecha_texto"] = textoDesdeIso   # "2026-11-26" -> "26/11/2026" (inputs de fecha)
 templates.env.filters["rol_label"] = etiquetaRol   # "ADMIN" -> "Administrador"
 templates.env.filters["iniciales"] = iniciales     # "Ana Pérez" -> "AP"
 templates.env.filters["cantidad"] = formatearCantidad              # 1234.5 -> "1.234,5"
@@ -62,3 +63,4 @@ templates.env.filters["estado_label"] = etiquetaEstado             # "APPROVED" 
 templates.env.filters["categoria_label"] = etiquetaCategoria       # "RECURSO_HUMANO" -> "Recurso humano"
 templates.env.globals["ETIQUETAS_ESTADO"] = ETIQUETAS_ESTADO
 templates.env.globals["ETIQUETAS_CATEGORIA"] = ETIQUETAS_CATEGORIA
+templates.env.globals["UNIDADES_RH"] = UNIDADES_RECURSO_HUMANO     # unidades de tiempo del recurso humano

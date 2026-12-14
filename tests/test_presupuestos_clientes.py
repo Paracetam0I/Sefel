@@ -242,3 +242,31 @@ def test_no_se_elimina_un_presupuesto_aprobado(logged_in_client, session, user):
     respuesta = logged_in_client.post(f"/presupuestos/{p.id_presupuesto}/eliminar", headers=HTMX)
     assert session.get(Presupuesto, p.id_presupuesto) is not None
     assert "Solo se puede eliminar" in respuesta.headers["HX-Trigger"].encode().decode("unicode_escape")
+
+
+# Fechas en formato dd/mm/aaaa
+# ==========================================
+
+def test_crear_acepta_fechas_dd_mm_aaaa(logged_in_client, session):
+    crear(logged_in_client, start_date="01/12/2026", end_date="31/03/2027")
+    p = session.exec(select(Presupuesto)).one()
+    assert (p.start_date.date(), p.end_date.date()) == (date(2026, 12, 1), date(2027, 3, 31))
+
+
+def test_fecha_dd_mm_aaaa_imposible_se_rechaza(logged_in_client, session):
+    respuesta = crear(logged_in_client, start_date="31/02/2027", end_date="31/03/2027")
+    assert "La fecha de inicio no es válida" in respuesta.text
+    assert session.exec(select(Presupuesto)).first() is None
+
+
+def test_editar_muestra_las_fechas_como_dd_mm_aaaa(logged_in_client, session, user):
+    p = crearPresupuesto(session, id_usuario=user.id, start_date=datetime(2026, 12, 1), end_date=datetime(2027, 3, 31))
+    html = logged_in_client.get(f"/presupuestos/{p.id_presupuesto}/editar", headers=HTMX).text
+    assert 'value="01/12/2026"' in html and 'value="31/03/2027"' in html
+    assert 'value="2026-12-01"' not in html
+
+
+def test_formulario_nuevo_muestra_nombre_del_presupuesto(logged_in_client):
+    html = logged_in_client.get("/presupuestos/nuevo", headers=HTMX).text
+    assert ">Nombre del presupuesto</label>" in html
+    assert 'placeholder="Nombre del presupuesto"' in html

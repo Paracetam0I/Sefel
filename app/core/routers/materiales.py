@@ -11,6 +11,8 @@ EN SIMPLE
     - No se puede repetir un nombre dentro de la misma categoría.
     - Al editar, código, nombre y categoría quedan bloqueados: solo cambian
       unidad, costo y descripción.
+    - Recurso humano no se trata como un material: se registra el cargo y su
+      valor por hora hombre, día o mes (la unidad se elige de una lista).
     - Si cambia el costo, se recalculan los presupuestos EN ELABORACIÓN que
       usan APU con ese recurso (los aprobados no cambian: precios congelados).
     - No se borra: se desactiva.
@@ -49,6 +51,8 @@ from app.models.material import (
     Material,
     MaterialEdicionValidacion,
     MaterialValidacion,
+    esRecursoHumano,
+    validarUnidadRecursoHumano,
 )
 from app.templates import templates
 
@@ -167,6 +171,10 @@ def crearRecurso(session: Session, escrito: dict) -> tuple[Material | None, str 
         return None, _mensajeError(exc)
 
     categoria = datos["category"].value
+    if esRecursoHumano(categoria):
+        error = validarUnidadRecursoHumano(datos["unit"])
+        if error:
+            return None, error
     repetido = nombreRepetido(session, datos["name"], categoria)
     if repetido is not None:
         return None, (
@@ -390,6 +398,18 @@ def actualizar(
             request, usuario, vista, "editar", _mensajeError(exc),
             200 if _esHtmx(request) else 400,
         )
+
+    if esRecursoHumano(material.category):
+        error = validarUnidadRecursoHumano(datos["unit"], actual=material.unit)
+        if error:
+            vista = {
+                "id": material.id, "code": material.code, "name": material.name,
+                "category": getattr(material.category, "value", material.category),
+                **escrito,
+            }
+            return _renderFormulario(
+                request, usuario, vista, "editar", error, 200 if _esHtmx(request) else 400,
+            )
 
     cambio_costo = datos["unit_cost"] != material.unit_cost
     for campo, valor in datos.items():
