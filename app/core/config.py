@@ -30,22 +30,6 @@ DATABASE_PATH = (
 # Se asegura de que la carpeta exista (el archivo .db NO se crea aquí).
 DATABASE_PATH.parent.mkdir(parents=True, exist_ok=True)
 
-def _activado(nombre: str, por_defecto: bool) -> bool:
-    """Lee una variable de entorno de sí/no ("1", "true", "si"... = sí)."""
-    valor = os.getenv(nombre)
-    if valor is None or not valor.strip():
-        return por_defecto
-    return valor.strip().lower() in {"1", "true", "si", "sí", "yes", "on"}
-
-
-# Cookie de sesión solo por HTTPS. En la web (Azure) va en 1; en local la app
-# corre en http://127.0.0.1 y con True el navegador no guardaría la cookie.
-SOLO_HTTPS = _activado("SEFEL_HTTPS", False)
-
-# Modo WAL de SQLite (mejor concurrencia). No funciona si la base está en un
-# disco de red, como /home en Azure App Service: allí se pone SEFEL_SQLITE_WAL=0.
-SQLITE_WAL = _activado("SEFEL_SQLITE_WAL", True)
-
 # La sesión se cierra tras este tiempo sin actividad (clics, navegación o
 # peticiones autenticadas). Se valida en backend en cada petición.
 INACTIVIDAD_MAXIMA_SEGUNDOS = 30 * 60

@@ -23,7 +23,7 @@ from sqlalchemy import URL, event
 from sqlalchemy.orm import sessionmaker
 from sqlmodel import Session, create_engine
 
-from app.core.config import DATABASE_PATH, SQLITE_WAL
+from app.core.config import DATABASE_PATH
 
 # mode=rw: si el archivo no existe, la conexión FALLA en vez de crear uno vacío.
 # Así, si la base se borra o se mueve mientras la app corre, se informa el error
@@ -70,14 +70,9 @@ def _enable_sqlite_fks(dbapi_conn, _record):
     # WAL: leer no bloquea a quien escribe ni al revés. Con varios usuarios a la
     # vez evita los "database is locked" (medido: ver README, "Capacidad").
     # Crea sefel.db-wal y sefel.db-shm junto a la base: son parte de ella.
-    # Ojo: WAL no funciona si la base está en una carpeta de red compartida
-    # (p. ej. /home en Azure App Service): ahí SEFEL_SQLITE_WAL=0 usa el modo
-    # clásico (DELETE), más lento con muchas escrituras simultáneas pero seguro.
-    if SQLITE_WAL:
-        cursor.execute("PRAGMA journal_mode=WAL")
-        cursor.execute("PRAGMA synchronous=NORMAL")   # seguro con WAL y más rápido
-    else:
-        cursor.execute("PRAGMA journal_mode=DELETE")
+    # Ojo: WAL no funciona si la base está en una carpeta de red compartida.
+    cursor.execute("PRAGMA journal_mode=WAL")
+    cursor.execute("PRAGMA synchronous=NORMAL")   # seguro con WAL y más rápido
     cursor.execute(f"PRAGMA busy_timeout={ESPERA_BLOQUEO_SEGUNDOS * 1000}")
     cursor.close()
 

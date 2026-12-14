@@ -10,7 +10,7 @@
 | `/login` | GET, POST | Pública | Muestra el formulario |
 | `/logout` | POST | Pública | Limpia la sesión y redirige a `/login` (con `?motivo=inactividad` muestra el aviso) |
 | `/static/*` | GET | Pública | Sirve el archivo (el login necesita su CSS y JS) |
-| `/` | GET | Login (`CurrentUser`); con sesión redirige a `/dashboard` | Redirige a `/login` |
+| `/` | GET | Login (`CurrentUser`) | Redirige a `/login` |
 | `/dashboard` | GET | Login (`CurrentUser`); cada bloque de métricas solo para los roles con acceso a ese módulo | Redirige a `/login` |
 | `/presupuestos` | GET | Rol de Presupuestos: `BUDGETS`, `BOTH`, `ADMIN`, `VIEWER` | Redirige a `/login`; con otro rol, 403 |
 | `/presupuestos` | POST | Rol de edición: `BUDGETS`, `BOTH` o `ADMIN` | Redirige a `/login`; con otro rol, 403 (VIEWER incluido) |
@@ -50,10 +50,14 @@
 | `/admin/users/{id}` | POST | Rol `ADMIN` | Redirige a `/login`; con otro rol, 403 |
 | `/admin/users/{id}/estado` | POST | Rol `ADMIN` | Redirige a `/login`; con otro rol, 403 |
 | `/api/sesion/actividad` | POST | Login (`CurrentUser`); renueva la marca de actividad (204) | 401 en JSON con el motivo si venció por inactividad |
+| `/api/saludo` | GET | Login (`getCurrentUser`) | 401 en JSON (HTMX: `HX-Redirect` a `/login`) |
 | `/api/apu/buscar` | GET | Rol `ADMIN`, `BUDGETS` o `BOTH` | 401 en JSON; con otro rol, 403 en JSON |
 | `/api/apu/{id}/autocompletar` | GET | Rol `ADMIN`, `BUDGETS` o `BOTH` (404 si el APU está inactivo) | 401 en JSON; con otro rol, 403 en JSON |
 | `/api/materiales/buscar` | GET | Rol de APU: `MATERIALS`, `BOTH` o `ADMIN` (solo recursos activos) | 401 en JSON; con otro rol, 403 en JSON |
 | `/api/clientes/buscar` | GET | Rol `ADMIN`, `BUDGETS` o `BOTH` | 401 en JSON; con otro rol, 403 en JSON |
+| `/protegido` | GET | Login (ruta de prueba) | Redirige a `/login` |
+| `/prueba/solo-admin` | GET | Rol `ADMIN` (ruta de prueba) | Redirige a `/login`; con otro rol, 403 |
+| `/prueba/presupuestos` | GET | Rol `ADMIN` o `BUDGETS` (ruta de prueba) | Redirige a `/login`; con otro rol, 403 |
 | `/docs`, `/redoc`, `/openapi.json` | GET | Desactivadas | 404 |
 
 ## Cómo responde cada tipo de petición cuando falta la sesión o el permiso
@@ -91,4 +95,4 @@ En una ventana privada nueva, abrir cada ruta del inventario:
 - [x]Para comprobar que esta tabla coincide con las rutas reales de la app: `python -m scripts.listar_rutas`
 
 ## Pendiente
-Las rutas de administración usan `requireRoles(UserRole.ADMIN)`.
+Las rutas `/protegido` y `/prueba/*` son de prueba y se eliminarán cuando existan las páginas reales. Las rutas de administración usan `requireRoles(UserRole.ADMIN)`.
