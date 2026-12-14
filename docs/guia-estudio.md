@@ -4,6 +4,7 @@ Esta guía es para **preparar la presentación con poco tiempo**. Dice qué apre
 
 - Mapa completo de archivos: [`arquitectura.md`](arquitectura.md).
 - Permisos de cada ruta: [`rutas.md`](rutas.md).
+- Cómo entra el cliente con un link: [`acceso-por-link.md`](acceso-por-link.md).
 - Cada archivo del código empieza con un comentario **EN SIMPLE** (la idea) y **TÉCNICO** (cómo funciona). Al abrir un archivo, lee primero esa cabecera.
 
 ---
@@ -12,7 +13,7 @@ Esta guía es para **preparar la presentación con poco tiempo**. Dice qué apre
 
 | Tiempo disponible | Qué estudiar |
 |---|---|
-| **30 minutos** | Secciones [1](#1-el-proyecto-en-un-minuto), [2](#2-la-cadena-del-negocio-lo-más-importante) y [4](#4-recorrido-fijo-de-la-demo). Con eso puedes presentar |
+| **30 minutos** | Secciones [1](#1-el-proyecto-en-un-minuto), [2](#2-la-cadena-del-negocio-lo-más-importante) y [4](#4-recorrido-fijo-de-la-demo). Con eso puedes presentar. Ensaya una vez el [acceso por link](acceso-por-link.md) |
 | **2 horas** | Lo anterior + [3](#3-fórmulas-con-un-ejemplo), [5](#5-cómo-viaja-una-petición-la-arquitectura-en-una-imagen) y [8](#8-preguntas-probables-y-respuestas-cortas). Ensaya la demo una vez |
 | **Un día** | Todo + abrir los [10 archivos clave](#9-los-10-archivos-que-hay-que-saber-abrir) y leer sus cabeceras |
 
@@ -22,9 +23,9 @@ Esta guía es para **preparar la presentación con poco tiempo**. Dice qué apre
 
 ## 1. El proyecto en un minuto
 
-> SEFEL es una aplicación de escritorio para una constructora. Permite mantener una **base de datos de recursos** con sus precios (materiales, mano de obra, maquinaria, proveedores), armar **APU** (análisis de precios unitarios: cuánto de cada recurso lleva una partida), **armar presupuestos** con esos APU, aplicar gastos generales, utilidad e IVA, **exportar la cotización en PDF** y, una vez aprobado el presupuesto, hacer **seguimiento** de lo que realmente se gastó contra lo presupuestado.
+> SEFEL es una aplicación web para una constructora. Permite mantener una **base de datos de recursos** con sus precios (materiales, mano de obra, maquinaria, proveedores), armar **APU** (análisis de precios unitarios: cuánto de cada recurso lleva una partida), **armar presupuestos** con esos APU, aplicar gastos generales, utilidad e IVA, **exportar la cotización en PDF** y, una vez aprobado el presupuesto, hacer **seguimiento** de lo que realmente se gastó contra lo presupuestado.
 >
-> Por dentro es una aplicación web (FastAPI + SQLite) que se abre en una ventana de escritorio (pywebview). Tiene 5 roles de usuario, cierre de sesión por inactividad, bloqueo por intentos fallidos y auditoría.
+> Se enciende en un PC de la oficina y **el cliente y su equipo entran desde el navegador con un link**, sin instalar nada: en la oficina por la red local y desde fuera con un link público con HTTPS (Cloudflare Tunnel). Los datos quedan en un equipo del cliente. Por dentro es FastAPI + SQLite. Tiene 5 roles de usuario, cierre de sesión por inactividad, bloqueo por intentos fallidos y auditoría.
 
 **Stack, en una línea cada uno:**
 
@@ -32,15 +33,17 @@ Esta guía es para **preparar la presentación con poco tiempo**. Dice qué apre
 |---|---|---|
 | **FastAPI** | Servidor web: recibe peticiones y responde HTML | Moderno, rápido, inyección de dependencias (`Depends`) para sesión, usuario y permisos |
 | **SQLModel / SQLAlchemy** | Modelos = tablas; consultas en Python | Un solo modelo sirve de tabla y de validación (Pydantic) |
-| **SQLite** | Base de datos en un archivo | No necesita servidor ni instalación: ideal para una app de escritorio |
+| **SQLite** | Base de datos en un archivo | No necesita un servidor de base de datos aparte ni administración: ideal para una empresa pequeña con un PC servidor |
 | **Alembic** | Migraciones (cambios de tablas sin perder datos) | Estándar de SQLAlchemy |
 | **Jinja2** | Plantillas HTML generadas en el servidor | El servidor arma la página; no hace falta un framework de frontend |
 | **HTMX** | Actualizar partes de la página sin recargarla | Interactividad con atributos HTML (`hx-get`, `hx-post`), sin escribir JavaScript |
 | **Alpine.js** | Estado pequeño en el navegador (abrir modales, subtotal en vivo) | Liviano; complementa a HTMX |
 | **Tailwind CSS** | Estilos | Clases utilitarias; se compila a `output.css` |
 | **ReportLab** | Generar el PDF de la cotización | Librería Python madura para PDF |
-| **pywebview** | Mostrar la app en una ventana de escritorio | Reutiliza el motor del sistema (WebView2 en Windows) |
-| **PyInstaller** | Empaquetar todo en un `.exe` | El cliente no necesita instalar Python |
+| **Modo red (`--red`)** | Que otros equipos entren por el navegador | Ya viene en el proyecto: el PC servidor atiende a toda la oficina |
+| **Cloudflare Tunnel** | Link público con HTTPS hacia el PC servidor | Gratis, sin cuenta y sin tocar código (ver [`acceso-por-link.md`](acceso-por-link.md)) |
+| **pywebview** | Ventana propia en el PC servidor (opcional) | Reutiliza el motor del sistema (WebView2 en Windows) |
+| **PyInstaller** | Empaquetar todo en un `.exe` para el PC servidor | En la oficina no hace falta instalar Python |
 
 ---
 
@@ -110,10 +113,16 @@ Todo en pesos chilenos enteros. Se calcula con `Decimal` (no `float`) y se redon
 
 ## 4. Recorrido fijo de la demo
 
-Prepara antes: `python -m scripts.iniciar --demo` (crea base, usuarios de prueba y datos de ejemplo). Duración: **10–12 minutos**. Sigue siempre el mismo orden: va en el mismo sentido que la cadena del negocio.
+Prepara antes (ver [`acceso-por-link.md`](acceso-por-link.md)):
+1. `python -m scripts.iniciar --demo --red` (crea base, usuarios de prueba y datos de ejemplo, y comparte la app).
+2. En otra ventana: `cloudflared tunnel --url http://localhost:8765` y copia el link `https://...trycloudflare.com`.
+3. Prueba el link desde un celular **con datos móviles** antes de empezar.
+
+Duración: **10–12 minutos**. Sigue siempre el mismo orden: va en el mismo sentido que la cadena del negocio.
 
 | # | Qué mostrar | Qué decir (idea clave) | Si preguntan, abrir |
 |---|---|---|---|
+| 0 | Abrir **el link** en un navegador (idealmente un celular con datos móviles) | "Así entra el cliente: un link, sin instalar nada. El servidor es un PC de la oficina y los datos quedan ahí" | [`acceso-por-link.md`](acceso-por-link.md) |
 | 1 | **Login** con `admin`. Mencionar que hay 5 roles | "Contraseñas con bcrypt; 5 intentos fallidos bloquean la cuenta; 30 min de inactividad cierran la sesión" | `app/main.py` (`procesarLogin`), `core/bloqueo.py` |
 | 2 | **Dashboard** | "Cada bloque aparece solo si tu rol tiene permiso" | `routers/dashboard.py`, `core/permisos.py` |
 | 3 | **Base de Datos**: filtrar por categoría, abrir un recurso | "Cada recurso tiene código automático por categoría (MAT-, RH-, MAQ-, PROV-). Si cambio un precio, se recalculan los presupuestos en elaboración" | `routers/materiales.py`, `core/codigos.py` |
@@ -123,13 +132,15 @@ Prepara antes: `python -m scripts.iniciar --demo` (crea base, usuarios de prueba
 | 7 | **Agregar APU** al presupuesto: buscar, seleccionar (queda marcado), cantidad, agregar | "El subtotal se calcula en vivo; al guardar, el servidor recalcula todo" | `routers/items.py` (`crearItem`) |
 | 8 | Botón **%**: gastos generales, utilidad, IVA | Recitar el ejemplo de la sección 3 | `calculos.calcularMontos` |
 | 9 | **Aprobar** el presupuesto | "Al aprobar, los precios se congelan (RN-06). Ya no se pueden cambiar los ítems" | `cambiarEstadoPresupuesto` |
-| 10 | **Exportar PDF** | "Lo genera ReportLab en el servidor; en escritorio se guarda con el diálogo nativo" | `core/pdf_presupuesto.py`, `client.py` |
+| 10 | **Exportar PDF** | "Lo genera ReportLab en el servidor y el navegador lo descarga como cualquier archivo" | `core/pdf_presupuesto.py` |
 | 11 | **Seguimiento** → abrir *PRE-2026-001* → registrar un costo real con el lápiz | "Diferencia = estimado − real. Rojo = sobrecosto. Los totales por categoría se actualizan solos" | `routers/seguimiento.py`, `calculos.diferenciaCostos` |
 | 12 | Cerrar sesión y entrar como **viewer** (`viewer` / `viewer123`) | "Puede ver y exportar, pero no editar. Si intenta entrar por URL a una página prohibida, el servidor responde 403: ocultar el botón no basta, se valida en el backend" | `core/permisos.py`, `core/handlers.py` |
 
 **Usuarios de prueba** (los crea `scripts.iniciar`): `admin` / `admin123`, `materiales` / `materiales123`, `presupuestos` / `presupuestos123`, `viewer` / `viewer123`.
 
-**Plan B si algo falla en vivo:** `python -m scripts.iniciar --demo --solo-servidor --puerto 8000` y abrir `http://127.0.0.1:8000` en el navegador.
+**Plan B si falla el link público** (sin internet o se cayó el túnel): seguir en el PC servidor con `http://127.0.0.1:8765`, o desde otro equipo en la misma red con `http://<IP del PC>:8765`. Decir: "el uso diario es en la red de la oficina; el túnel es solo para el acceso remoto".
+
+**Plan C si falla el modo red:** `python -m scripts.iniciar --demo --solo-servidor --puerto 8000` y abrir `http://127.0.0.1:8000` en el navegador.
 
 ---
 
@@ -162,7 +173,7 @@ sequenceDiagram
 
 **Las 5 capas** (de afuera hacia adentro):
 
-1. **Arranque**: `client.py` / `scripts/iniciar.py` → `core/inicializacion.py` (crea/migra la base y el admin) → uvicorn + ventana.
+1. **Arranque**: `scripts/iniciar.py --red` / `client.py --red` → `core/inicializacion.py` (crea/migra la base y el admin) → uvicorn atendiendo a la red (y, opcionalmente, la ventana en el PC servidor). Para el acceso remoto, Cloudflare Tunnel reenvía el link público a ese uvicorn.
 2. **Aplicación**: `app/main.py` (crea FastAPI, middlewares, routers, login).
 3. **Routers**: `app/core/routers/*.py` (una sección por archivo).
 4. **Lógica y datos**: `app/models/` (tablas) y `app/core/*.py` (cálculos, validaciones, permisos, PDF).
@@ -215,17 +226,29 @@ erDiagram
 - **Modo WAL**: permite leer mientras otro escribe. Con él, la app soporta varios usuarios a la vez (medido: 50 usuarios simultáneos sin errores; ver README, «Capacidad»).
 - **`mode=rw`**: la app nunca crea una base vacía por accidente. Si el archivo desaparece, avisa en vez de seguir con datos en blanco.
 - **Alembic**: cada cambio de tablas es un archivo en `alembic/versions/`. La tabla `alembic_version` dice en qué versión está la base; al arrancar se aplica `upgrade head`.
-- **Dónde está la base**: en la carpeta de datos del usuario (en Linux, `~/.local/share/APU sefel/data/sefel.db`), no dentro del programa, para que actualizar el `.exe` no borre los datos.
+- **Dónde está la base**: en el PC servidor, en la carpeta de datos del usuario (en Windows, `C:\Users\<usuario>\AppData\Local\inacap\APU sefel\data\sefel.db`; en Linux, `~/.local/share/APU sefel/data/sefel.db`), no dentro del programa, para que actualizar el `.exe` no borre los datos. Todos los que entran por el link trabajan sobre esa misma base.
 
 ---
 
 ## 8. Preguntas probables y respuestas cortas
 
-**¿Por qué una app web dentro de una ventana y no una app de escritorio "pura"?**
-Porque el mismo código sirve en escritorio y en red: con `--red`, otros PCs de la oficina entran por el navegador. Además HTML + Tailwind es más rápido de desarrollar que una interfaz nativa.
+**¿Cómo entra el cliente?**
+Con un link en el navegador, sin instalar nada. En la oficina, `http://<IP del PC servidor>:8765`; desde fuera, un link `https://...trycloudflare.com` que crea Cloudflare Tunnel. Funciona en PC, tablet o celular.
+
+**¿Por qué no está en la nube (Azure, Render, etc.)?**
+Porque los planes gratuitos no conservan una base SQLite o exigen tarjeta, y los de pago son un costo mensual para el cliente. Con un PC de la oficina como servidor, **el cliente es dueño de sus datos**, no depende de un proveedor externo y no paga mensualidad. Si en el futuro lo quisiera en la nube, el código ya es web: se despliega sin reescribirlo.
+
+**¿Es seguro un link público?**
+El link solo lleva al login. Las contraseñas están cifradas con bcrypt, 5 intentos fallidos bloquean la cuenta, la sesión se cierra a los 30 minutos sin actividad y cada ruta valida permisos en el servidor. El túnel usa HTTPS, así que la contraseña no viaja en texto plano. Antes de compartirlo se cambian las contraseñas de prueba.
+
+**¿Qué pasa si se apaga el PC servidor?**
+Nadie puede entrar hasta que se encienda de nuevo; los datos no se pierden porque están en el archivo `sefel.db`. Es el mismo modelo que un servidor de archivos de oficina.
+
+**¿Por qué una app web y no una app de escritorio "pura"?**
+Porque una sola instalación atiende a toda la oficina y a quien entre por el link; una app de escritorio pura exigiría instalarla en cada PC con datos separados. Además HTML + Tailwind es más rápido de desarrollar que una interfaz nativa.
 
 **¿Por qué SQLite y no PostgreSQL o MySQL?**
-Es una app de escritorio para una empresa pequeña: SQLite no necesita servidor ni administración, es un solo archivo fácil de respaldar, y con WAL soporta los usuarios simultáneos que se necesitan. Si creciera, SQLAlchemy permite cambiar de motor con pocos cambios.
+Es para una empresa pequeña con un PC servidor: SQLite no necesita un servidor de base de datos aparte ni administración, es un solo archivo fácil de respaldar, y con WAL soporta los usuarios simultáneos que se necesitan. Si creciera, SQLAlchemy permite cambiar de motor con pocos cambios.
 
 **¿Por qué HTMX y no React?**
 La lógica y el HTML viven en el servidor, en un solo lenguaje (Python). HTMX da la interactividad (actualizar partes de la página) sin un segundo proyecto de frontend ni una API JSON aparte.
@@ -252,7 +275,7 @@ Análisis de Precio Unitario: cuánto cuesta producir **una unidad** de una part
 Porque es el momento en que la cotización se comprometió con el cliente. Si después sube un material, la diferencia aparece en **Seguimiento** como sobrecosto, no como un cambio silencioso del presupuesto.
 
 **¿Cómo se instala en el cliente?**
-PyInstaller empaqueta Python, las librerías y las plantillas en un `.exe` (`build.spec`). Al abrirlo, crea o migra la base y el usuario administrador automáticamente.
+Solo en **un** PC de la oficina: PyInstaller empaqueta Python, las librerías y las plantillas en un `.exe` (`build.spec`), que se abre con `--red`. Al abrirlo crea o migra la base y el usuario administrador automáticamente. Los demás equipos y el cliente no instalan nada: usan el link.
 
 ---
 
@@ -286,3 +309,6 @@ Reconocer límites con una propuesta de mejora suele sumar puntos:
 | SQLite en modo WAL no funciona si la base está en una carpeta de red compartida | Usar el modo red (`--red`): un PC aloja la base y los demás entran por navegador |
 | Quedan rutas de prueba en `app/main.py` (`/protegido`, `/prueba/...`, `/api/saludo`) | Eliminarlas antes de la versión final |
 | Tras el login siempre se va al dashboard, no a la página que se pidió | Usar el parámetro `next` que ya se envía |
+| El PC servidor debe estar encendido con SEFEL abierto para que el link funcione | Dejarlo como servicio que arranca con Windows, o a futuro desplegarlo en la nube (el código ya es web) |
+| El link de `trycloudflare.com` cambia cada vez que se reinicia el túnel | Túnel con nombre fijo (Cloudflare con dominio propio) o Tailscale Funnel, ambos gratuitos |
+| Los usuarios de prueba tienen contraseñas conocidas | Cambiarlas o desactivarlos antes de compartir el link; en la instalación real (`client.py` o `.exe`) solo se crea `admin` |

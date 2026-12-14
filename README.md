@@ -1,8 +1,10 @@
 # SEFEL · Presupuestación y precios unitarios
 
-Herramienta de escritorio de **SEFEL Ingeniería & Construcción** para mantener la **Base de Datos de recursos** (materiales, mano de obra, maquinaria, proveedores), armar cada **APU con su Asignación de Materiales y Recursos** (qué recursos lleva y cuánto de cada uno), preparar presupuestos que toman el costo de esos APU, aplicar gastos generales, utilidad e IVA, hacer el **seguimiento de costos reales** y exportar cotizaciones en PDF.
+Aplicación web de **SEFEL Ingeniería & Construcción** para mantener la **Base de Datos de recursos** (materiales, mano de obra, maquinaria, proveedores), armar cada **APU con su Asignación de Materiales y Recursos** (qué recursos lleva y cuánto de cada uno), preparar presupuestos que toman el costo de esos APU, aplicar gastos generales, utilidad e IVA, hacer el **seguimiento de costos reales** y exportar cotizaciones en PDF.
 
-**Stack:** FastAPI · SQLModel/SQLAlchemy · Alembic · SQLite · Jinja2 + HTMX + Alpine.js · Tailwind CSS · ReportLab · pywebview (ventana de escritorio).
+**Stack:** FastAPI · SQLModel/SQLAlchemy · Alembic · SQLite · Jinja2 + HTMX + Alpine.js · Tailwind CSS · ReportLab · pywebview (ventana opcional en el PC servidor).
+
+**Cómo entra el cliente:** se enciende en un PC de la oficina con `--red` y todos entran desde el navegador con un link; desde fuera de la oficina, con un link público de Cloudflare Tunnel. Ver [`docs/acceso-por-link.md`](docs/acceso-por-link.md).
 
 **Para estudiar o presentar el proyecto:** [`docs/guia-estudio.md`](docs/guia-estudio.md) (recorrido de la demo, fórmulas y preguntas frecuentes). Mapa de archivos: [`docs/arquitectura.md`](docs/arquitectura.md).
 
